@@ -12,6 +12,8 @@ Decided on 23 November 2026:
 | How do people get the AI part? | The app works alone (automatic cut and captions, editing by hand). People who use Claude Code or a similar agent can also instruct it to edit their reels. |
 | How far does the redesign go? | Our own screens redesigned, and our colours laid over the timeline editor. |
 | How is it distributed? | Free and open source, from reelseasy.com and GitHub. |
+| Mac App Store or signed download? (17 December 2026) | A signed, notarized download (Developer ID), not the Mac App Store. The App Store requires the sandbox: no tools started from outside the app, no browser downloaded after install, no Terminal launch for Claude Code or Codex, files only where the user points. ReelsEasy is built on all of these, and the Homebrew ffmpeg is GPL. The App Store can be revisited later as its own project. |
+| Who publishes it? (17 December 2026) | Alex, enrolled in the Apple Developer Program as a person. macOS shows "Alex Kukharenko" as the developer. |
 
 ## Where it stands today
 
@@ -21,7 +23,9 @@ The app runs from a clone of this repository, on a Mac with the developer tools 
 - **It needs tools installed by hand:** bun, ffmpeg, Node, and HyperFrames with its browser renderer and the Parakeet speech model (about 640 MB) already downloaded.
 - **It is not signed.** macOS warns about, or blocks, an unsigned app downloaded from the internet.
 
-What is already right for a product: no sign-in, requests accepted only from the app's own page, everything on localhost, one project shared by chat edits and hand edits, 192 tests.
+What is already right for a product: no sign-in, requests accepted only from the app's own page, everything on localhost, one project shared by chat edits and hand edits, reels saved as `.reelseasy` project files, 237 tests.
+
+The tools the app starts today: `ffmpeg` and `ffprobe` (Homebrew), `node_modules/.bin/hyperframes` (Node; it also runs the Parakeet speech model and a Chrome browser for rendering), `swiftc` (the face finder `scripts/faces.swift` is compiled on first use) and `open`. Each must come from inside the app or from the first-run download; a user's Mac has none of them.
 
 ## Target
 
@@ -43,7 +47,7 @@ reelseasy (command)            the same engine from a terminal, for agents
 
 1. **Shell.** Stays Swift and small. New: it finds the engine inside its own bundle instead of a compiled-in path, shows a first-run screen, and checks for updates.
 2. **Engine.** The code in `scripts/` compiled to one program with `bun build --compile`, so users need neither bun nor Node. It takes the library folder as a setting instead of assuming the project folder.
-3. **Tools inside the app.** ffmpeg, in a build whose licence allows redistribution (the Homebrew build is GPL; an LGPL build avoids putting GPL terms on the whole app). HyperFrames (Apache-2.0) as it is today, pinned to one version.
+3. **Tools inside the app.** ffmpeg and ffprobe, in a build whose licence allows redistribution (the Homebrew build is GPL; an LGPL build avoids putting GPL terms on the whole app). HyperFrames (Apache-2.0) as it is today, pinned to one version, with the Node it needs. The face finder compiled when the app is built, not on the user's Mac. Every program inside the app is signed with the same Developer ID and the hardened runtime; bun and the browser need the JIT entitlement.
 4. **Downloaded on first run, with a progress screen.** The speech model and the browser renderer are about 1 GB together. Shipping them inside the download would make it very large, and each has its own licence to respect. First run needs the internet once; after that the app works offline.
 5. **Library.** `~/Movies/ReelsEasy` with `inbox`, `reels` and `exports`, chosen at first run and changeable. This separates the user's videos from the app, so updates never touch them. Partly done (17 December 2026): each reel is saved as a `.reelseasy` project file in `~/Movies/ReelsEasy`; the working copies, `inbox` and `exports` are still in the project folder.
 6. **Agent interface.** How "instruct your Claude Code to use this app" works:
@@ -80,7 +84,9 @@ Estimates are mine, in working days, and assume no surprises in phase 2.
 | 4 | Open-source preparation: licence, sounds, clean repository, README, contributing notes | done 23 Nov 2026 | A public repository that builds from a fresh clone |
 | 5 | Signing, notarization, disk image, updates, website | 3 to 4 | A stranger downloads it from reelseasy.com and it opens without a warning |
 
-Phase 5 needs an Apple Developer account ($99 a year).
+Phase 5 needs an Apple Developer account ($99 a year) and, from it, a "Developer ID Application" certificate and an app-specific password or API key for notarization. Enrolment can take a few days (identity check; a company also needs a D-U-N-S number), so start it before phase 5. Gatekeeper shows the account's name as the developer.
+
+Phase 5 in steps: sign every program inside the app from the inside out with `codesign --options runtime --timestamp`; build a disk image; submit it with `xcrun notarytool submit --wait`; staple the ticket with `xcrun stapler staple`; check with `spctl -a -vv`; publish it on GitHub Releases with Sparkle's update feed; point the site's download buttons at it.
 
 Later, each its own decision: our own timeline editor in place of the skinned one; a built-in chat with the user's own AI key; Windows.
 
@@ -89,10 +95,9 @@ Later, each its own decision: our own timeline editor in place of the skinned on
 - **Phase 2 is the uncertain one.** HyperFrames starts a browser to render. Whether that works from inside a signed, notarized app has not been tried. If it does not, the fallback is to keep the renderer in Application Support, outside the app bundle.
 - **The skin depends on HyperFrames' internals:** its colour variables and the words on its buttons. An update can undo parts of it. The version is pinned, and each update needs a look.
 - **Apple Silicon only at first.** Nothing has been run on an Intel Mac.
-- **Still untested from earlier:** a clip from a real iPhone, dragging with a mouse, noisy locations. A public release should not happen before the first two.
+- **Still untested from earlier:** dragging with a mouse, noisy locations, and the colours of a real HDR iPhone clip (one real iPhone clip has been ingested, on 17 December 2026). A public release should not happen before mouse dragging and HDR colours are checked.
 - **Size.** About 1 GB is downloaded on first run. The first-run screen has to say so before it starts.
 
 ## Open decisions
 
-1. Create the Apple Developer account now, or after phases 1 to 3?
-2. Oldest macOS to support? Today the app asks for macOS 13.
+1. Oldest macOS to support? Today the app asks for macOS 13.
