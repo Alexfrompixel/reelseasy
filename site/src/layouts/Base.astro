@@ -1,4 +1,5 @@
 ---
+import { Font } from "astro:assets";
 import "../styles/site.css";
 import motion from "../scripts/motion.js?raw";
 
@@ -6,8 +7,10 @@ interface Props {
   title: string;
   description: string;
   social: string;
+  /** Pages that should stay out of search results, such as the not-found page. */
+  noindex?: boolean;
 }
-const { title, description, social } = Astro.props;
+const { title, description, social, noindex = false } = Astro.props;
 const url = new URL(Astro.url.pathname, Astro.site);
 const preview = new URL("/assets/link-preview.png", Astro.site);
 ---
@@ -19,19 +22,30 @@ const preview = new URL("/assets/link-preview.png", Astro.site);
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{title}</title>
     <meta name="description" content={description} />
-    <link rel="canonical" href={url} />
+    <meta name="author" content="Alex Kukharenko" />
+    <!-- Ownership checks for Google Search Console and Bing Webmaster Tools. Removing either one un-verifies the site there. -->
+    <meta name="google-site-verification" content="ppB2etoxfgC2StJDm9Lm0dwzN7Gbkgbr1OIk73P9aYQ" />
+    <meta name="msvalidate.01" content="1F8644EE2BB7FC009D8FAC80B9E855A9" />
+    {noindex ? <meta name="robots" content="noindex" /> : <link rel="canonical" href={url} />}
     <meta property="og:title" content={title} />
     <meta property="og:description" content={social} />
+    <meta property="og:site_name" content="ReelsEasy" />
     <meta property="og:image" content={preview} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="The ReelsEasy logo: a pink and coral letter R made of film, with a play triangle" />
     <meta property="og:url" content={url} />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content={title} />
+    <meta name="twitter:description" content={social} />
+    <meta name="twitter:image" content={preview} />
     <meta name="theme-color" content="#000000" />
-    <link rel="icon" href="/assets/favicon.png" />
+    <link rel="icon" href="/favicon.ico" sizes="48x48" />
+    <link rel="icon" href="/assets/favicon.png" type="image/png" />
     <link rel="apple-touch-icon" href="/assets/touch-icon.png" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..800&display=swap" rel="stylesheet" />
+    <Font cssVariable="--font-inter" preload />
+    <slot name="head" />
   </head>
   <body>
     <slot />

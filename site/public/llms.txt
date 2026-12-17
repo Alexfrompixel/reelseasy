@@ -1,0 +1,31 @@
+# ReelsEasy
+
+> ReelsEasy is a free, open-source Mac app that turns a vertical phone clip into a finished 1080x1920 reel. It cuts the pauses and adds word-by-word captions, zooms, emojis, sound effects, transitions and picture effects, all on the user's own Mac, with no account and no upload. It is an early developer preview: there is no download yet, and it is built from the source on GitHub.
+
+- Status: early developer preview, November 2026. There is no installer or signed download yet. Developers build it from source. So far it has been run on one Apple Silicon Mac.
+- Requirements: an Apple Silicon Mac with macOS 13 or later, Homebrew, the Xcode command line tools, bun and ffmpeg. A speech model of about 640 MB is downloaded once during setup.
+- Price: free. No subscription, no paid tier, no watermark.
+- Licence: Apache License 2.0 for the code. The name ReelsEasy and its logo are not covered by that licence (see NOTICE).
+- Privacy: clips are transcribed and cut on the user's Mac. Speech recognition is NVIDIA's Parakeet model, run locally. There is no account and no upload, and the app never posts anywhere: the user uploads the exported file to Instagram or TikTok themselves.
+- Output: a 1080x1920 H.264 MP4 with the sound levelled to -14 LUFS. Included: 7 transitions, 13 picture effects (such as glitch, VHS and colour split) and 19 sound effects.
+- Languages: Parakeet covers 25 European languages; only English has been tested. Whisper can be used for other languages.
+- Made by: Alex Kukharenko, a designer and builder in Berlin (https://alexkukharenko.com, https://www.linkedin.com/in/alexkukharenko).
+- Built on HyperFrames by HeyGen (Apache-2.0), which provides the timeline editor and the renderer.
+
+## Editing with a coding agent
+
+On first launch, ReelsEasy asks whether the user edits with Claude Code or with Codex (OpenAI's coding agent). It opens that tool in Terminal, in the ReelsEasy folder, and the user types what they want, for example "Edit the new clip in my inbox into a reel" or "Zoom in on 'hate cutting clips' and add a whoosh". Claude Code reads CLAUDE.md; Codex reads AGENTS.md, which points to CLAUDE.md. The agent writes the reel's edit.json and runs the build, and anything the user moved by hand on the timeline is kept. Only Claude Code has been tried; Codex is untested.
+
+ReelsEasy contains no AI of its own. The coding agent is a separate service that runs under the user's own account, and what it reads, such as a transcript or a still frame it checks, is sent to its provider.
+
+## Docs
+
+- [README](https://raw.githubusercontent.com/Alexfrompixel/reelseasy/main/README.md): what ReelsEasy does, setup from source, how to use the app
+- [CLAUDE.md](https://raw.githubusercontent.com/Alexfrompixel/reelseasy/main/CLAUDE.md): the manual for coding agents: commands, every field of edit.json, and what has and has not been tested
+- [AGENTS.md](https://raw.githubusercontent.com/Alexfrompixel/reelseasy/main/AGENTS.md): entry point for Codex and other agents; it points to CLAUDE.md
+- [Source code](https://github.com/Alexfrompixel/reelseasy): the GitHub repository, issues and licence
+
+## Optional
+
+- [NOTICE](https://raw.githubusercontent.com/Alexfrompixel/reelseasy/main/NOTICE): name, logo and third-party notices
+- [Website](https://reelseasy.com/): the one-page site this file belongs to

@@ -1,0 +1,54 @@
+---
+// Plain answers to what people ask first. Every answer has to stay true: check CLAUDE.md in the repository before changing one.
+const questions: [string, string][] = [
+  [
+    "Is it really free?",
+    "Yes. It's open source under Apache 2.0. No subscription, no account, and nothing stamped on your video."
+  ],
+  [
+    "Can I download it yet?",
+    "Not as a ready-made app. The Download button will work once the signed version is out. Until then you build it from the source on GitHub."
+  ],
+  [
+    "What do I need to run it?",
+    "An Apple Silicon Mac with macOS 13 or later. Until the download is ready you build it from GitHub, which needs Homebrew, bun, ffmpeg and Apple's command line tools. The speech model is a one-time download of about 640 MB."
+  ],
+  [
+    "Do my videos get uploaded anywhere?",
+    "No. Transcribing, cutting and exporting all happen on your Mac. One exception you should know about: if you edit with Claude Code or Codex, those tools send what you type, and what they read from your reel folder, to their makers."
+  ],
+  [
+    "What does \"works with Claude Code and Codex\" mean?",
+    "ReelsEasy has no AI inside. It opens Claude Code or Codex in your reel folder so you can type your edits. Both are separate tools with their own sign-in. Codex is the coding agent from the makers of ChatGPT, and so far I have only tried Claude Code."
+  ],
+  [
+    "Which languages can it caption?",
+    "The speech model covers 25 European languages, including English, German, Russian and Ukrainian. I have only tested English."
+  ],
+  [
+    "What do I get at the end?",
+    "A 1080x1920 MP4 file. You upload it to Reels or TikTok yourself."
+  ],
+  [
+    "How is it different from other reel editors?",
+    "It runs on your Mac, it's free, and it makes the first cut and the captions for you. It is also an early preview: no templates, no phone app, and it will never post for you."
+  ]
+];
+---
+
+<section id="faq">
+  <div class="wrap">
+    <div class="center">
+      <h2 class="rise">Fair questions.</h2>
+      <p class="lead rise">Short answers, including the ones that don't flatter the app.</p>
+    </div>
+    <div class="faq">
+      {questions.map(([question, answer]) => (
+        <div class="reason rise">
+          <h3>{question}</h3>
+          <p>{answer}</p>
+        </div>
+      ))}
+    </div>
+  </div>
+</section>

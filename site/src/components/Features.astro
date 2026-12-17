@@ -1,7 +1,18 @@
+---
+import { Image } from "astro:assets";
+import appEditor from "../assets/app-editor.jpg";
+import appList from "../assets/app-list.jpg";
+import appSetup from "../assets/app-setup.jpg";
+import frame1 from "../assets/frame-1.jpg";
+import frame5 from "../assets/frame-5.jpg";
+import frame6 from "../assets/frame-6.jpg";
+import frameTips from "../assets/frame-tips.jpg";
+---
+
 <section id="features">
   <div class="wrap">
     <div class="center">
-      <h2 class="rise">Everything a reel needs, already in.</h2>
+      <h2 class="rise">A reel editor with everything already in.</h2>
       <p class="lead rise">No plug-ins to hunt for. No template shop.</p>
     </div>
     <div class="cards">
@@ -15,32 +26,32 @@
             <g class="c"><path class="sp" d="M307.5 23v10M313.5 17v22M319.5 10v36M325.5 4v48M331.5 12v32M337.5 19v18M343.5 14v28M349.5 7v42M355.5 15v26M361.5 21v14M367.5 11v34M373.5 6v44M379.5 9v38M385.5 18v20M391.5 13v30M397.5 5v46M403.5 16v24M409.5 20v16M415.5 24v8"/></g>
           </svg>
         </div>
-        <div class="shot ui low"><span class="pane"><img src="/assets/app-editor.jpg" alt="The timeline: four cut pieces, a captions lane, and lanes for zooms and effects" loading="lazy" width="2400" height="1570"></span></div>
+        <div class="shot ui low"><span class="pane"><Image src={appEditor} alt="The timeline: four cut pieces, a captions lane, and lanes for zooms and effects" loading="lazy" widths={[640, 960, 1280, 1920, 2400]} sizes="(max-width: 900px) 92vw, 900px" /></span></div>
       </article>
       <article class="card rise">
         <div><h3>Captions on every word</h3><p>Big and readable, with the word you're saying lit up. It will mishear a word now and then. Retype it and move on.</p></div>
-        <div class="shot"><div class="duo"><div class="phone"><img src="/assets/frame-1.jpg" alt="Caption: HATE CUTTING" loading="lazy" width="720" height="1280"></div><div class="phone"><img src="/assets/frame-tips.jpg" alt="A second reel, filmed at a desk, with the caption HOOK FIRST" loading="lazy" width="720" height="1280"></div></div></div>
+        <div class="shot"><div class="duo"><div class="phone"><Image src={frame1} alt="Caption: HATE CUTTING" loading="lazy" widths={[240, 360, 540, 720]} sizes="(max-width: 560px) 46vw, (max-width: 900px) 30vw, 230px" /></div><div class="phone"><Image src={frameTips} alt="A second reel, filmed at a desk, with the caption HOOK FIRST" loading="lazy" widths={[240, 360, 540, 720]} sizes="(max-width: 560px) 46vw, (max-width: 900px) 30vw, 230px" /></div></div></div>
       </article>
       <article class="card rise">
         <div><h3>Zooms, emojis, sound and effects</h3><p>Punch in on the line that matters. Pop an emoji. Add a whoosh if you must. There are 7 transitions, 13 picture effects and 19 sounds in there, and I'd use about three of them per reel.</p></div>
-        <div class="shot"><div class="duo"><div class="phone"><img src="/assets/frame-5.jpg" alt="A colour-split effect on the clip" loading="lazy" width="720" height="1280"></div><div class="phone"><img src="/assets/frame-6.jpg" alt="A zoom with a party emoji" loading="lazy" width="720" height="1280"></div></div></div>
+        <div class="shot"><div class="duo"><div class="phone"><Image src={frame5} alt="A colour-split effect on the clip" loading="lazy" widths={[240, 360, 540, 720]} sizes="(max-width: 560px) 46vw, (max-width: 900px) 30vw, 230px" /></div><div class="phone"><Image src={frame6} alt="A zoom with a party emoji" loading="lazy" widths={[240, 360, 540, 720]} sizes="(max-width: 560px) 46vw, (max-width: 900px) 30vw, 230px" /></div></div></div>
       </article>
       <article class="card rise">
         <div><h3>All your reels in one place</h3><p>New clips wait in an inbox. Start a reel from one, or drop it into a reel you already have as b-roll.</p></div>
-        <div class="shot ui"><span class="pane"><img src="/assets/app-list.jpg" alt="The reel list: two finished reels with their pictures and lengths, and a new clip waiting" loading="lazy" width="2400" height="1570"></span></div>
+        <div class="shot ui"><span class="pane"><Image src={appList} alt="The reel list: two finished reels with their pictures and lengths, and a new clip waiting" loading="lazy" widths={[640, 960, 1280, 1920, 2400]} sizes="(max-width: 900px) 92vw, 900px" /></span></div>
       </article>
       <article class="card rise" id="ai">
         <div>
-          <h3>Easy to use with Claude and ChatGPT</h3>
+          <h3>Easy to use with Claude Code and Codex</h3>
           <p>The first time you open ReelsEasy it asks which one you use: Claude Code, or Codex from the makers of ChatGPT. It opens that one in your reel folder, and from then on you just type what you want. Anything you moved by hand stays where you put it.</p>
           <div class="say">
             <div>Edit the new clip in my inbox into a reel.</div>
             <div>Zoom in on "hate cutting clips" and add a whoosh.</div>
             <div>Show the laptop clip in a corner while I say "so I built an app".</div>
           </div>
-          <p class="fine">I built ReelsEasy with Claude Code, so that is the one I have tried. Codex should work the same way. Tell me if it doesn't.</p>
+          <p class="fine">I built ReelsEasy with Claude Code, so that is the one I have tried. Codex should work the same way. Tell me if it doesn't. Both are separate tools: what you type to them, and what they read from your reel folder, goes to their makers.</p>
         </div>
-        <div class="shot ui"><span class="pane"><img src="/assets/app-setup.jpg" alt="ReelsEasy on first launch, asking: Do you edit with an AI? with buttons for Claude, ChatGPT (Codex) and Not now" loading="lazy" width="2400" height="1570"></span></div>
+        <div class="shot ui"><span class="pane"><Image src={appSetup} alt="ReelsEasy on first launch, asking: Do you edit with an AI? with buttons for Claude, ChatGPT (Codex) and Not now" loading="lazy" widths={[640, 960, 1280, 1920, 2400]} sizes="(max-width: 900px) 92vw, 900px" /></span></div>
       </article>
     </div>
   </div>

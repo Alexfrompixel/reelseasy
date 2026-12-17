@@ -1,11 +1,19 @@
+---
+import { getImage } from "astro:assets";
+import iconFile from "../assets/icon.png";
+
+// Shown at up to 112 px: 224 px keeps it sharp on a Retina screen.
+const icon = await getImage({ src: iconFile, width: 224, height: 224, format: "webp" });
+---
+
 <nav class="nav" aria-label="Main">
-  <a class="brand" href="#top"><img src="/assets/icon.png" alt="" width="26" height="26">ReelsEasy</a>
+  <a class="brand" href="#top"><img src={icon.src} alt="" width="26" height="26">ReelsEasy</a>
   <div class="links">
     <a href="#how">How it works</a>
     <a href="#features">Features</a>
-    <a href="#ai">Claude and ChatGPT</a>
+    <a href="#ai">Claude Code and Codex</a>
     <a href="#why">Why</a>
     <a href="https://github.com/Alexfrompixel/reelseasy">GitHub</a>
   </div>
-  <a class="btn small" href="#" data-download>Download</a>
+  <a class="btn small" href="#" data-download>Coming soon</a>
 </nav>

@@ -7,7 +7,7 @@
 }
 * { box-sizing: border-box; }
 html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
-body { margin: 0; background: var(--bg); color: var(--ink); font: 400 18px/1.5 Inter, -apple-system, "Helvetica Neue", Arial, sans-serif; font-optical-sizing: auto; -webkit-font-smoothing: antialiased; overflow-x: hidden; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 400 18px/1.5 var(--font-inter), -apple-system, "Helvetica Neue", Arial, sans-serif; font-optical-sizing: auto; -webkit-font-smoothing: antialiased; overflow-x: hidden; }
 img { display: block; max-width: 100%; height: auto; }
 a { color: inherit; }
 .wrap { width: min(var(--wrap), 100% - 2 * var(--gutter)); margin-inline: auto; }
@@ -47,8 +47,17 @@ p { margin: 0; }
 
 /* Hero */
 .hero { position: relative; padding: clamp(120px, 15vw, 180px) 0 0; text-align: center; overflow-x: clip; }
-.hero::before { content: ""; position: absolute; inset: 0 0 auto 0; height: min(980px, 130vw); z-index: -1; background: url("/assets/hero-glow.jpg") center top / cover no-repeat; transform-origin: 50% 0;
-  -webkit-mask-image: linear-gradient(#000 55%, transparent); mask-image: linear-gradient(#000 55%, transparent); }
+.hero::before { content: none; }
+.mesh { position: absolute; inset: 0 0 auto 0; height: min(1040px, 140vw); z-index: -1; overflow: hidden; pointer-events: none;
+  -webkit-mask-image: linear-gradient(#000 34%, transparent 96%); mask-image: linear-gradient(#000 34%, transparent 96%); }
+.mesh i { position: absolute; width: 64vmax; height: 64vmax; border-radius: 50%; filter: blur(90px); mix-blend-mode: screen; will-change: transform; }
+.mesh i:nth-child(1) { left: -26vmax; top: -38vmax; background: #ff5a36; opacity: 0.62; }
+.mesh i:nth-child(2) { right: -28vmax; top: -34vmax; background: #e11d8f; opacity: 0.62; }
+.mesh i:nth-child(3) { left: 18%; top: -50vmax; background: #6d28d9; opacity: 0.55; }
+.mesh i:nth-child(4) { left: -18vmax; top: -6vmax; width: 44vmax; height: 44vmax; background: #1d4ed8; opacity: 0.4; }
+.mesh i:nth-child(5) { right: -14vmax; top: -2vmax; width: 42vmax; height: 42vmax; background: #f59e0b; opacity: 0.28; }
+/* A dark pool behind the headline, so the words stay readable whatever drifts past. */
+.mesh::after { content: ""; position: absolute; inset: 0; background: radial-gradient(60% 50% at 50% 58%, rgba(0, 0, 0, 0.88), rgba(0, 0, 0, 0.5) 60%, transparent 84%), linear-gradient(rgba(0, 0, 0, 0.18), rgba(0, 0, 0, 0.18)); }
 .halo { position: relative; }
 .hero .halo { width: clamp(84px, 9vw, 112px); margin: 0 auto 30px; }
 .mark { width: 100%; filter: drop-shadow(0 18px 50px rgba(240, 51, 155, 0.45)); }
@@ -288,3 +297,31 @@ footer a:hover { color: var(--ink); }
 @media (max-width: 560px) { .strip { grid-template-columns: repeat(2, minmax(0, 1fr)); } .nav { gap: 12px; } }
 @media (min-width: 901px) and (max-width: 1100px) { .reasons { grid-template-columns: 1fr 1fr; } }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .btn, .nav, .nav::before, .strip figure { transition: none; } .js .nav:not(.scrolled) { transform: none; } }
+
+/* Questions */
+.faq { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: clamp(40px, 5vw, 64px); text-align: left; }
+.faq .reason h3 { font-size: 22px; letter-spacing: -0.035em; line-height: 1.15; margin-bottom: 10px; }
+.faq .reason:last-child:nth-child(odd) { grid-column: 1 / -1; }
+.status a { color: var(--ink); }
+@media (max-width: 900px) { .faq { grid-template-columns: 1fr; } }
+footer a { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: rgba(255, 255, 255, 0.35); }
+
+/* Mesh gradient: each field wanders on its own clock, and the whole mesh slowly shifts hue, so it never repeats visibly. */
+@keyframes mesh-hue { from { filter: hue-rotate(-28deg) saturate(1.05); } to { filter: hue-rotate(48deg) saturate(1.2); } }
+@keyframes mesh-a { 0% { transform: translate3d(0, 0, 0) scale(1); } 45% { transform: translate3d(22vmax, 9vmax, 0) scale(1.18); } 100% { transform: translate3d(8vmax, 24vmax, 0) scale(0.9); } }
+@keyframes mesh-b { 0% { transform: translate3d(0, 0, 0) scale(1.05); } 55% { transform: translate3d(-24vmax, 12vmax, 0) scale(0.88); } 100% { transform: translate3d(-10vmax, -6vmax, 0) scale(1.2); } }
+@keyframes mesh-c { 0% { transform: translate3d(-14vmax, 0, 0) scale(0.95); } 50% { transform: translate3d(12vmax, 16vmax, 0) scale(1.2); } 100% { transform: translate3d(26vmax, 2vmax, 0) scale(1); } }
+@keyframes mesh-d { 0% { transform: translate3d(0, 0, 0) scale(1); } 100% { transform: translate3d(34vmax, -14vmax, 0) scale(1.3); } }
+@keyframes mesh-e { 0% { transform: translate3d(0, 0, 0) scale(1.1); } 100% { transform: translate3d(-36vmax, -10vmax, 0) scale(0.85); } }
+@media (prefers-reduced-motion: no-preference) {
+  .mesh { animation: fade-in 1.8s ease-out backwards, mesh-hue 23s ease-in-out infinite alternate; }
+  .mesh i:nth-child(1) { animation: mesh-a 27s ease-in-out infinite alternate; }
+  .mesh i:nth-child(2) { animation: mesh-b 33s ease-in-out infinite alternate; }
+  .mesh i:nth-child(3) { animation: mesh-c 39s ease-in-out infinite alternate; }
+  .mesh i:nth-child(4) { animation: mesh-d 31s ease-in-out infinite alternate; }
+  .mesh i:nth-child(5) { animation: mesh-e 36s ease-in-out infinite alternate; }
+  .hero.is-off .mesh, .hero.is-off .mesh i { animation-play-state: paused; }
+}
+@media (max-width: 700px) { .mesh i { filter: blur(60px); } .mesh i:nth-child(n + 4) { display: none; } }
+.byline { margin: 18px auto 0; max-width: 640px; color: var(--muted); font-size: 17px; line-height: 1.45; }
+.byline a { color: var(--ink); text-underline-offset: 3px; }

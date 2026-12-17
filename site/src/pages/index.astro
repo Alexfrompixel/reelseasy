@@ -5,21 +5,60 @@ import Hero from "../components/Hero.astro";
 import HowItWorks from "../components/HowItWorks.astro";
 import Features from "../components/Features.astro";
 import Why from "../components/Why.astro";
+import Faq from "../components/Faq.astro";
 import Close from "../components/Close.astro";
 import Footer from "../components/Footer.astro";
+
+// Facts only: no ratings, versions or download address until they exist.
+const data = {
+  "@context": "https://schema.org",
+  "@graph": [
+    { "@type": "WebSite", "@id": "https://reelseasy.com/#website", url: "https://reelseasy.com/", name: "ReelsEasy", inLanguage: "en", publisher: { "@id": "https://reelseasy.com/#organization" } },
+    {
+      "@type": "Organization",
+      "@id": "https://reelseasy.com/#organization",
+      name: "ReelsEasy",
+      url: "https://reelseasy.com/",
+      logo: { "@type": "ImageObject", url: "https://reelseasy.com/assets/icon.png" },
+      sameAs: ["https://github.com/Alexfrompixel/reelseasy"],
+      founder: { "@id": "https://reelseasy.com/#maker" },
+    },
+    { "@type": "Person", "@id": "https://reelseasy.com/#maker", name: "Alex Kukharenko", url: "https://alexkukharenko.com", sameAs: ["https://www.linkedin.com/in/alexkukharenko"] },
+    {
+      "@type": "SoftwareApplication",
+      "@id": "https://reelseasy.com/#software",
+      name: "ReelsEasy",
+      description: "A free, open-source Mac app that turns a vertical phone clip into a finished reel.",
+      url: "https://reelseasy.com/",
+      image: "https://reelseasy.com/assets/link-preview.png",
+      applicationCategory: "MultimediaApplication",
+      applicationSubCategory: "Video editing",
+      operatingSystem: "macOS 13 or later",
+      processorRequirements: "Apple Silicon",
+      license: "https://www.apache.org/licenses/LICENSE-2.0",
+      isAccessibleForFree: true,
+      sameAs: "https://github.com/Alexfrompixel/reelseasy",
+      publisher: { "@id": "https://reelseasy.com/#organization" },
+      author: { "@id": "https://reelseasy.com/#maker" },
+      offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
+    },
+  ],
+};
 ---
 
 <Base
-  title="ReelsEasy: the free Mac app that cuts your reels for you"
-  description="Drop a phone clip in, get a finished reel out. ReelsEasy cuts the pauses, adds captions, zooms and sound, on your own Mac. Free and open source."
+  title="ReelsEasy: free reel editor for Mac with auto captions"
+  description="Drop a phone clip in, get a reel out: pauses cut, word-by-word captions, zooms and sound effects. Free, open source, and it runs on your own Mac."
   social="Drop a phone clip in, get a finished reel out. Free, open source, and everything stays on your Mac."
 >
+  <script type="application/ld+json" slot="head" set:html={JSON.stringify(data)} />
   <Nav />
   <main id="top">
     <Hero />
     <HowItWorks />
     <Features />
     <Why />
+    <Faq />
     <Close />
   </main>
   <Footer />
