@@ -7,13 +7,16 @@
 // projectRoot and bunPath come from Config.swift, written by app/build.sh.
 
 import Cocoa
+import UniformTypeIdentifiers
 import WebKit
 
 let port = 4310
 let home = URL(string: "http://127.0.0.1:\(port)/")!
 let navy = NSColor(srgbRed: 10 / 255, green: 14 / 255, blue: 23 / 255, alpha: 1)
+let projectType = UTType(filenameExtension: "reelseasy", conformingTo: .package) ?? .package
 
-final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, NSToolbarDelegate, WKDownloadDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, NSToolbarDelegate, WKDownloadDelegate,
+    WKScriptMessageHandler, NSWindowDelegate, NSMenuItemValidation {
     var window: NSWindow!
     var web: WKWebView!
     var server: Process?
@@ -28,12 +31,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         let config = WKWebViewConfiguration()
         config.mediaTypesRequiringUserActionForPlayback = []
         // Our colours over the timeline editor. The stylesheet and the script come from our own
-        // local server, so the look can change without rebuilding the app. Main frame only: the
-        // video preview inside the editor is a frame of its own and must stay untouched.
+        // local server, so the look can change without rebuilding the app. The video preview inside
+        // the editor is a frame of its own: it gets no colours, only the script that keeps it smooth.
         let skin = """
         (function () {
           if (location.port === "\(port)") return;
           var root = document.documentElement;
+          if (window !== top) {
+            if (!/\\/preview$/.test(location.pathname)) return;
+            var smooth = document.createElement("script");
+            smooth.src = "http://127.0.0.1:\(port)/preview.js";
+            root.appendChild(smooth);
+            return;
+          }
           var css = document.createElement("link");
           css.rel = "stylesheet";
           css.href = "http://127.0.0.1:\(port)/skin.css";
@@ -45,7 +55,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
           });
         })();
         """
-        config.userContentController.addUserScript(WKUserScript(source: skin, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        config.userContentController.addUserScript(WKUserScript(source: skin, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        // The start screen's New reel and Open buttons ask for the Mac's own file dialogs.
+        config.userContentController.add(self, name: "reelseasy")
         web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = self
         web.uiDelegate = self
@@ -64,6 +76,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         window.center()
         window.setFrameAutosaveName("ReelEditorMain")
         window.contentView = web
+        window.delegate = self
 
         let toolbar = NSToolbar(identifier: "main")
         toolbar.delegate = self
@@ -74,18 +87,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
         show(message: "Starting…")
         startServer()
+        Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { _ in self.refreshStatus() }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    /// Quitting with unsaved changes asks first.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard openSlug != nil else { return .terminateNow }
+        leaveProject { ok in NSApp.reply(toApplicationShouldTerminate: ok) }
+        return .terminateLater
+    }
+
+    /// Closing the window quits, through the same question.
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        NSApp.terminate(nil)
+        return false
+    }
 
     func applicationWillTerminate(_ notification: Notification) {
         server?.terminate()
     }
 
-    /// A clip dropped on the Dock icon, or opened with the app.
+    /// A clip dropped on the Dock icon, or a clip or project file opened with the app.
     func application(_ application: NSApplication, open urls: [URL]) {
-        let clips = urls.filter { $0.isFileURL }.map { $0.path }
-        if ready { clips.forEach(ingest) } else { waitingClips.append(contentsOf: clips) }
+        let files = urls.filter { $0.isFileURL }.map { $0.path }
+        if ready { files.forEach(openFile) } else { waitingClips.append(contentsOf: files) }
+    }
+
+    func openFile(_ path: String) {
+        leaveProject { ok in
+            guard ok else { return }
+            if path.hasSuffix(".reelseasy") { self.openProject(path) } else { self.ingest(path) }
+        }
     }
 
     // MARK: Local server
@@ -136,17 +170,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         if waitingClips.isEmpty { goHome() } else {
             let clips = waitingClips
             waitingClips = []
-            clips.forEach(ingest)
+            clips.forEach(openFile)
         }
         if let path = ProcessInfo.processInfo.environment["REEL_SNAPSHOT"] { snapshotLater(path) }
     }
 
     // MARK: Actions
 
-    @objc func goHome() { web.load(URLRequest(url: home)) }
+    @objc func goHome() {
+        leaveProject { ok in if ok { self.web.load(URLRequest(url: home)) } }
+    }
     @objc func reloadPage() { web.reload() }
 
-    func post(_ path: String, _ body: [String: String], done: @escaping ([String: Any]?, String?) -> Void) {
+    func post(_ path: String, _ body: [String: Any], done: @escaping ([String: Any]?, String?) -> Void) {
         var request = URLRequest(url: home.appendingPathComponent(path))
         request.httpMethod = "POST"
         request.timeoutInterval = 900
@@ -176,6 +212,135 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
                 }
             }
         }
+    }
+
+    // MARK: Project files
+
+    /// The reel open in the editor, from the editor's address (…/#project/<slug>), or nil on the start screen.
+    var openSlug: String? {
+        guard let url = web.url, url.port != port, let fragment = url.fragment, fragment.hasPrefix("project/") else { return nil }
+        return fragment.dropFirst("project/".count).components(separatedBy: CharacterSet(charactersIn: "/?")).first
+    }
+
+    var checking = false
+
+    /// The window's name, file icon and unsaved dot follow the open project.
+    func refreshStatus() {
+        guard let slug = openSlug else {
+            window.isDocumentEdited = false
+            window.representedURL = nil
+            return
+        }
+        if checking { return }
+        checking = true
+        post("api/project/status", ["slug": slug]) { status, _ in
+            self.checking = false
+            guard let status = status, slug == self.openSlug else { return }
+            self.window.isDocumentEdited = status["dirty"] as? Bool ?? false
+            if let name = status["name"] as? String { self.window.title = name }
+            if let path = status["path"] as? String { self.window.representedURL = URL(fileURLWithPath: path) }
+        }
+    }
+
+    /// Before the editor is left: Save, Don't Save or Cancel when there are unsaved changes, then stop the editor.
+    func leaveProject(_ done: @escaping (Bool) -> Void) {
+        guard let slug = openSlug else { done(true); return }
+        post("api/project/status", ["slug": slug]) { status, _ in
+            guard status?["dirty"] as? Bool == true else { self.closeProject(slug, discard: false, done); return }
+            let alert = NSAlert()
+            alert.messageText = "Do you want to save the changes you made to “\(status?["name"] as? String ?? slug)”?"
+            alert.informativeText = "Your changes will be lost if you don’t save them."
+            alert.addButton(withTitle: "Save")
+            alert.addButton(withTitle: "Cancel")
+            let dont = alert.addButton(withTitle: "Don’t Save")
+            dont.keyEquivalent = "d"
+            dont.keyEquivalentModifierMask = .command
+            switch alert.runModal() {
+            case .alertFirstButtonReturn:
+                self.post("api/project/save", ["slug": slug]) { saved, problem in
+                    if saved == nil { self.tell(problem ?? "Could not save."); done(false); return }
+                    self.closeProject(slug, discard: false, done)
+                }
+            case .alertSecondButtonReturn: done(false)
+            default: self.closeProject(slug, discard: true, done)
+            }
+        }
+    }
+
+    func closeProject(_ slug: String, discard: Bool, _ done: @escaping (Bool) -> Void) {
+        post("api/project/close", ["slug": slug, "discard": discard]) { _, _ in done(true) }
+    }
+
+    func openProject(_ path: String) {
+        show(message: "Opening \((path as NSString).lastPathComponent)…")
+        post("api/project/open", ["path": path]) { result, problem in
+            if let text = result?["url"] as? String, let url = URL(string: text) {
+                self.web.load(URLRequest(url: url))
+            } else {
+                self.show(message: problem ?? "Could not open that project.")
+            }
+        }
+    }
+
+    @objc func newReel() {
+        let panel = NSOpenPanel()
+        panel.message = "Pick a clip to start a new reel"
+        panel.prompt = "Start Reel"
+        panel.allowedContentTypes = [.movie]
+        panel.beginSheetModal(for: window) { answer in
+            if answer == .OK, let url = panel.url { self.openFile(url.path) }
+        }
+    }
+
+    @objc func openDocument() {
+        let panel = NSOpenPanel()
+        panel.message = "Open a ReelsEasy project"
+        panel.allowedContentTypes = [projectType]
+        panel.beginSheetModal(for: window) { answer in
+            if answer == .OK, let url = panel.url { self.openFile(url.path) }
+        }
+    }
+
+    @objc func saveProject() {
+        guard let slug = openSlug else { NSSound.beep(); return }
+        post("api/project/save", ["slug": slug]) { saved, problem in
+            if saved == nil { self.tell(problem ?? "Could not save.") }
+            self.refreshStatus()
+        }
+    }
+
+    @objc func saveProjectAs() {
+        guard let slug = openSlug else { NSSound.beep(); return }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [projectType]
+        panel.nameFieldStringValue = window.title
+        if let file = window.representedURL { panel.directoryURL = file.deletingLastPathComponent() }
+        panel.beginSheetModal(for: window) { answer in
+            guard answer == .OK, let url = panel.url else { return }
+            self.post("api/project/saveas", ["slug": slug, "path": url.path]) { saved, problem in
+                if saved == nil { self.tell(problem ?? "Could not save.") }
+                self.refreshStatus()
+            }
+        }
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(saveProject) || item.action == #selector(saveProjectAs) { return openSlug != nil }
+        return true
+    }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        switch message.body as? String {
+        case "new": newReel()
+        case "open": openDocument()
+        default: break
+        }
+    }
+
+    func tell(_ text: String) {
+        let alert = NSAlert()
+        alert.messageText = text
+        alert.runModal()
     }
 
     func show(message: String) {
@@ -231,8 +396,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        let onHome = webView.url?.port == port
-        window.title = onHome ? "ReelsEasy" : "ReelsEasy — \(webView.url?.fragment?.components(separatedBy: "?").first?.replacingOccurrences(of: "project/", with: "") ?? "editing")"
+        if openSlug == nil { window.title = "ReelsEasy" }
+        refreshStatus()
     }
 
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
@@ -317,6 +482,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             item("Hide ReelsEasy", #selector(NSApplication.hide(_:)), "h"),
             .separator(),
             item("Quit ReelsEasy", #selector(NSApplication.terminate(_:)), "q"),
+        ])
+        add("File", [
+            item("New Reel…", #selector(newReel), "n", target: self),
+            item("Open…", #selector(openDocument), "o", target: self),
+            .separator(),
+            item("Save", #selector(saveProject), "s", target: self),
+            item("Save As…", #selector(saveProjectAs), "s", [.command, .shift], target: self),
         ])
         add("Edit", [
             item("Undo", Selector(("undo:")), "z"),

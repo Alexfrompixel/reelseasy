@@ -10,7 +10,8 @@ import { basename, extname, isAbsolute, join } from "node:path";
 import { slugify } from "./media";
 import { applyReel, importClip, ingestClip, listReels, renderReel, ROOT, watchReel, type ReelInfo } from "./pipeline";
 import { ASSISTANTS, findTool, isAssistant, prepareLauncher, readSettings, writeSettings, type AssistantId, type Settings } from "./assistant";
-import { BRAND, studioSkinCss, studioSkinJs, tokensCss } from "./theme";
+import { BRAND, previewTuningJs, studioSkinCss, studioSkinJs, tokensCss } from "./theme";
+import { EXTENSION, isDirty, listProjects, nameOf, openProject, projectOf, projectsDir, revertProject, saveProject, saveProjectAs, uniqueSlug } from "./document";
 
 const VIDEO = new Set([".mov", ".mp4", ".m4v"]);
 
@@ -45,51 +46,37 @@ function setupCard(ai: AssistantView): string {
     </section>`;
 }
 
-/** The home page: reels to edit or export, and clips waiting in the inbox. */
-export function launcherHtml(reels: ReelInfo[], inbox: string[], ai?: AssistantView): string {
+/** A recent project file as the start screen shows it. */
+export type ProjectCard = ReelInfo & { name: string; path: string; dirty?: boolean };
+
+/** The start screen: recent project files, and New and Open. */
+export function launcherHtml(reels: ProjectCard[], ai?: AssistantView): string {
   const chosen = ai?.asked && isAssistant(ai.assistant) ? ai.assistant : undefined;
   const aiButtons = !ai?.asked
     ? ""
     : chosen
       ? `<button class="primary" data-assistant="${chosen}">${ASK[chosen]}</button><button class="quiet" data-assistant="reset">Change</button>`
       : `<button class="quiet" data-assistant="reset">Set up AI editing</button>`;
-  const state = (r: ReelInfo) => (r.rendered ? "Exported" : r.built ? "Not exported yet" : "New");
-  const facts = (r: ReelInfo) =>
+  const state = (r: ProjectCard) => (r.dirty ? "Unsaved changes" : r.rendered ? "Exported" : r.built ? "Not exported yet" : "New");
+  const facts = (r: ProjectCard) =>
     [r.seconds ? length(r.seconds) : "", r.pieces ? `${r.pieces} ${r.pieces === 1 ? "piece" : "pieces"}` : ""].filter(Boolean).join(" · ");
   const reelCards = reels
     .map(
       (r) => `<li class="reel glass">
-        <button class="thumb" data-open="${esc(r.slug)}" aria-label="Edit ${esc(r.slug)}">
+        <button class="thumb" data-project="${esc(r.path)}" aria-label="Edit ${esc(r.name)}">
           <img src="/thumb/${esc(r.slug)}.jpg?v=${Math.round(r.modified)}" alt="" loading="lazy" onerror="this.remove()">
-          <span class="state${r.rendered ? " done" : ""}">${state(r)}</span>
+          <span class="state${r.dirty ? " unsaved" : r.rendered ? " done" : ""}">${state(r)}</span>
         </button>
-        <div class="meta"><strong>${esc(r.slug)}</strong><span>${facts(r) || "Not cut yet"}</span></div>
+        <div class="meta"><strong title="${esc(r.path)}">${esc(r.name)}</strong><span>${facts(r) || "Not cut yet"}</span></div>
         <div class="actions">
-          <button class="primary" data-open="${esc(r.slug)}">Edit</button>
+          <button class="primary" data-project="${esc(r.path)}">Edit</button>
           <button data-render="${esc(r.slug)}">Export</button>
           ${r.rendered ? `<button class="quiet" data-reveal="${esc(r.slug)}">Show file</button>` : ""}
         </div>
       </li>`,
     )
     .join("\n");
-  const built = reels.filter((r) => r.built);
-  const addTo = (file: string) =>
-    built.length
-      ? `<select data-import="${esc(file)}" aria-label="Add ${esc(file)} to a reel">
-            <option value="">Add to a reel…</option>
-            ${built.map((r) => `<option value="${esc(r.slug)}">${esc(r.slug)}</option>`).join("")}
-          </select>`
-      : "";
-  const clipRows = inbox
-    .map(
-      (file) => `<li class="clip">
-        <strong>${esc(file)}</strong>
-        <div class="actions"><button class="primary" data-ingest="${esc(file)}">Start a reel</button>${addTo(file)}</div>
-      </li>`,
-    )
-    .join("\n");
-  const noReels = `<p class="empty glass">No reels yet. Put an iPhone clip in the <code>inbox</code> folder, or drop one on the ${BRAND} icon in the Dock, then press Start a reel.</p>`;
-  const noClips = `<p class="hint">No new clips. Put an iPhone clip in the <code>inbox</code> folder, or drop one on the ${BRAND} icon in the Dock.</p>`;
+  const noReels = `<p class="empty glass">No reels yet. Press New reel and pick an iPhone clip, or drop one on the ${BRAND} icon in the Dock.</p>`;
 
   return `<!doctype html>
 <html lang="en">
@@ -112,12 +99,12 @@ export function launcherHtml(reels: ReelInfo[], inbox: string[], ai?: AssistantV
   .bar img { width: 32px; height: 32px; display: block; }
   .bar .name { font-size: 17px; font-weight: 700; letter-spacing: -0.01em; }
   .bar .note { margin-left: auto; color: var(--muted); font-size: 13px; }
-  .layout { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 24px; align-items: start; padding: 28px 24px; max-width: 1480px; margin: 0 auto; }
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; align-items: start; padding: 28px 24px; max-width: 1480px; margin: 0 auto; }
   h1 { font-size: 24px; font-weight: 700; letter-spacing: -0.02em; margin: 0 0 16px; }
   h1 span, h2 span { color: var(--muted); font-weight: 500; margin-left: 6px; }
   h2 { font-size: 15px; font-weight: 650; margin: 0 0 12px; }
   ul { list-style: none; margin: 0; padding: 0; }
-  .reels { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 280px)); gap: 18px; }
+  .reels { display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 196px)); gap: 16px; }
   .reel { padding: 10px; display: flex; flex-direction: column; gap: 10px; transition: transform 0.18s ease, border-color 0.18s ease; }
   .reel:hover { transform: translateY(-2px); border-color: var(--line-strong); }
   .thumb { position: relative; display: block; width: 100%; height: 0; padding: 0 0 177.78%; border: 0; border-radius: 12px; overflow: hidden; cursor: pointer;
@@ -127,11 +114,15 @@ export function launcherHtml(reels: ReelInfo[], inbox: string[], ai?: AssistantV
   .state { position: absolute; left: 8px; top: 8px; padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; color: var(--ink);
     background: rgba(10, 14, 23, 0.62); border: 1px solid var(--line-strong); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
   .state.done { color: #9be7c0; }
+  .state.unsaved { color: #ffd58a; }
+  .head { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; }
+  .head h1 { margin: 0 auto 0 0; }
   .meta { padding: 0 4px; min-width: 0; }
   .meta strong { display: block; font-size: 15px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .meta span { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
   .actions { display: flex; gap: 8px; flex-wrap: wrap; }
   .reel .actions .primary { flex: 1; }
+  .reel .actions button { height: 30px; padding: 0 10px; font-size: 13px; }
   button, select { font: inherit; font-weight: 600; height: 34px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--line-strong); background: rgba(255, 255, 255, 0.05);
     color: var(--ink); cursor: pointer; transition: background 0.15s ease, border-color 0.15s ease, transform 0.08s ease; }
   button:hover, select:hover { background: rgba(255, 255, 255, 0.1); }
@@ -143,12 +134,6 @@ export function launcherHtml(reels: ReelInfo[], inbox: string[], ai?: AssistantV
   button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   button:disabled, select:disabled { opacity: 0.5; cursor: default; }
   select { max-width: 100%; padding: 0 10px; }
-  .inbox { padding: 18px; position: sticky; top: 84px; }
-  .clip { padding: 12px 0; border-top: 1px solid var(--line); display: grid; gap: 10px; }
-  .clip:first-child { border-top: 0; padding-top: 0; }
-  .clip strong { font-weight: 600; overflow-wrap: anywhere; }
-  .hint { color: var(--muted); margin: 0 0 14px; }
-  .inbox > button { width: 100%; margin-top: 14px; }
   .empty { color: var(--muted); padding: 22px; margin: 0; max-width: 560px; }
   .setup { padding: 22px 24px; margin-bottom: 28px; max-width: 760px; }
   .setup h2 { font-size: 18px; margin-bottom: 8px; }
@@ -160,7 +145,6 @@ export function launcherHtml(reels: ReelInfo[], inbox: string[], ai?: AssistantV
   #status.error { color: var(--danger); }
   #status.busy::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: pulse 1s ease-in-out infinite; }
   @keyframes pulse { 50% { opacity: 0.25; transform: scale(0.7); } }
-  @media (max-width: 980px) { .layout { grid-template-columns: 1fr; } .inbox { position: static; } }
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
 </head>
@@ -174,14 +158,13 @@ export function launcherHtml(reels: ReelInfo[], inbox: string[], ai?: AssistantV
 <div class="layout">
   <main>
     ${ai && !ai.asked ? setupCard(ai) : ""}
-    <h1>Reels<span>${reels.length || ""}</span></h1>
+    <div class="head">
+      <h1>Recent reels<span>${reels.length || ""}</span></h1>
+      <button data-file="open">Open…</button>
+      <button class="primary" data-file="new">New reel</button>
+    </div>
     ${reels.length ? `<ul class="reels">${reelCards}</ul>` : noReels}
   </main>
-  <aside class="inbox glass">
-    <h2>New clips<span>${inbox.length || ""}</span></h2>
-    ${inbox.length ? `<ul>${clipRows}</ul>` : noClips}
-    <button data-inbox>Open inbox folder</button>
-  </aside>
 </div>
 <div id="status" role="status"></div>
 <script>
@@ -199,24 +182,19 @@ export function launcherHtml(reels: ReelInfo[], inbox: string[], ai?: AssistantV
     try { await work(); if (status.className === "busy") say(""); } catch (error) { say(error.message, "error"); }
     document.querySelectorAll("button, select").forEach((b) => (b.disabled = false));
   }
-  document.addEventListener("change", (event) => {
-    const pick = event.target.closest("select[data-import]");
-    if (!pick || !pick.value) return;
-    const slug = pick.value, file = pick.dataset.import;
-    pick.value = "";
-    act(pick, "Adding " + file + " to " + slug + ". This takes up to a minute…", async () => {
-      const r = await post("/api/import", { slug, file });
-      say("Added " + file + " to the end of " + slug + " as piece " + r.piece + " (" + r.duration.toFixed(1) + " s" +
-        (r.sound ? ", " + r.words + " words captioned" : ", no sound") + "). Press Edit on " + slug + " and drag it where you want it.");
-    });
-  });
   document.addEventListener("click", (event) => {
     const b = event.target.closest("button");
     if (!b) return;
-    if (b.dataset.open) act(b, "Opening the editor…", async () => {
-      const { url } = await post("/api/open", { slug: b.dataset.open });
+    if (b.dataset.project) act(b, "Opening the editor…", async () => {
+      const { url } = await post("/api/project/open", { path: b.dataset.project });
       location.href = url;
     });
+    // New and Open show the Mac's own file dialogs, which only the app window has.
+    if (b.dataset.file) {
+      const app = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.reelseasy;
+      if (app) app.postMessage(b.dataset.file);
+      else say("New reel and Open work in the ${BRAND} app window.", "error");
+    }
     if (b.dataset.render) act(b, "Exporting. A 30 second reel takes about half a minute…", async () => {
       const r = await post("/api/render", { slug: b.dataset.render });
       const closed = (r.notes || []).filter((note) => note.startsWith("closed a hole"));
@@ -225,7 +203,6 @@ export function launcherHtml(reels: ReelInfo[], inbox: string[], ai?: AssistantV
       await post("/api/reveal", { slug: b.dataset.render });
     });
     if (b.dataset.reveal) act(b, "", () => post("/api/reveal", { slug: b.dataset.reveal }));
-    if ("inbox" in b.dataset) act(b, "", () => post("/api/inbox", {}));
     if (b.dataset.assistant) act(b, "", async () => {
       const choice = b.dataset.assistant;
       const r = await post("/api/assistant", { choice });
@@ -233,13 +210,8 @@ export function launcherHtml(reels: ReelInfo[], inbox: string[], ai?: AssistantV
       const setup = document.querySelector("section.setup");
       if (setup) setup.remove();
       say(r.installed
-        ? r.name + " is opening in Terminal, in your reel folder. Try: Edit the new clip in my inbox into a reel."
+        ? r.name + " is opening in Terminal, in your reel folder. Try: Make the reel I have open punchier."
         : r.name + " is not on this Mac yet. The Terminal window that opened shows where to get it: " + r.install);
-    });
-    if (b.dataset.ingest) act(b, "Transcribing and proposing a cut. This takes up to a minute…", async () => {
-      const { slug } = await post("/api/ingest", { file: b.dataset.ingest });
-      const { url } = await post("/api/open", { slug });
-      location.href = url;
     });
   });
 </script>
@@ -261,6 +233,8 @@ type Editor = { url: string; port: number; proc: ReturnType<typeof Bun.spawn>; w
 
 export type AppOptions = {
   root?: string;
+  /** Where new project files go. Replaced in tests. */
+  projects?: string;
   log?: (line: string) => void;
   /** Opens a file with the system, as a double-click would. Replaced in tests. */
   launch?: (path: string) => void;
@@ -273,6 +247,30 @@ export function createApp(opts: AppOptions = {}) {
   const log = opts.log ?? (() => {});
   const launch = opts.launch ?? ((path: string) => void Bun.spawn(["open", path]));
   const tool = opts.findTool ?? ((command: string) => findTool(command));
+  const projects = opts.projects ?? projectsDir();
+
+  // Every reel gets a project file: reels made before there were any, or from the command line.
+  function adopt() {
+    const reels = join(root, "reels");
+    const slugs = existsSync(reels) ? readdirSync(reels).filter((slug) => existsSync(join(reels, slug, "edit.json"))) : [];
+    for (const slug of slugs) {
+      try {
+        projectOf(root, slug, projects);
+      } catch (error) {
+        log(`${slug}: could not save a project file: ${(error as Error).message}`);
+      }
+    }
+  }
+  adopt();
+
+  /** Recent project files with what the list shows about each. */
+  async function cards(): Promise<ProjectCard[]> {
+    const facts = new Map((await listReels(root)).map((r) => [r.slug, r]));
+    return listProjects(root).flatMap((p) => {
+      const reel = facts.get(p.slug);
+      return reel ? [{ ...reel, name: nameOf(p.path), path: p.path, dirty: isDirty(root, p.slug) }] : [];
+    });
+  }
 
   function assistantView(): AssistantView {
     const settings = readSettings(root);
@@ -323,6 +321,15 @@ export function createApp(opts: AppOptions = {}) {
     return existsSync(out) ? out : null;
   }
 
+  /** Stop the editor on a reel, if it is open. */
+  function closeEditor(slug: string) {
+    const editor = editors.get(slug);
+    if (!editor) return;
+    editor.watcher.close();
+    editor.proc.kill();
+    editors.delete(slug);
+  }
+
   /** Start the timeline editor on a reel (once) and keep the reel in step while it is open. */
   async function openEditor(slug: string): Promise<string> {
     await applyReel(slug, { root });
@@ -360,7 +367,8 @@ export function createApp(opts: AppOptions = {}) {
     const { pathname } = new URL(req.url);
     try {
       if (req.method === "GET" && pathname === "/") {
-        return new Response(launcherHtml(await listReels(root), inbox(), assistantView()), {
+        adopt();
+        return new Response(launcherHtml(await cards(), assistantView()), {
           headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
         });
       }
@@ -372,6 +380,9 @@ export function createApp(opts: AppOptions = {}) {
       }
       if (req.method === "GET" && pathname === "/skin.js") {
         return new Response(studioSkinJs(new URL(req.url).origin), { headers: { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-store" } });
+      }
+      if (req.method === "GET" && pathname === "/preview.js") {
+        return new Response(previewTuningJs(), { headers: { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-store" } });
       }
       if (req.method === "GET" && pathname === "/brand/icon.png") {
         const icon = join(root, "brand", "icon.png");
@@ -387,7 +398,7 @@ export function createApp(opts: AppOptions = {}) {
 
       // Only this app's own page sends this header; another website cannot.
       if (req.headers.get("X-Reel-Editor") !== "1") return fail("Not allowed", 403);
-      const body = (await req.json().catch(() => ({}))) as { slug?: unknown; file?: unknown; choice?: unknown };
+      const body = (await req.json().catch(() => ({}))) as { slug?: unknown; file?: unknown; choice?: unknown; path?: unknown; discard?: unknown };
 
       // Editing by chat: remember the answer and start the chosen assistant in the reel folder.
       if (pathname === "/api/assistant") {
@@ -406,20 +417,23 @@ export function createApp(opts: AppOptions = {}) {
         return json({ ok: true, name: assistant.name, installed: Boolean(tool(assistant.command)), install: assistant.install });
       }
 
-      if (pathname === "/api/inbox") {
-        mkdirSync(join(root, "inbox"), { recursive: true });
-        Bun.spawn(["open", join(root, "inbox")]);
-        return json({ ok: true });
-      }
-
       if (pathname === "/api/ingest") {
         if (typeof body.file !== "string" || !body.file) return fail("No clip given");
         const path = isAbsolute(body.file) ? body.file : join(root, "inbox", basename(body.file));
         if (!existsSync(path) || !statSync(path).isFile()) return fail(`No such clip: ${basename(body.file)}`);
         if (!VIDEO.has(extname(path).toLowerCase())) return fail("That is not a video file (.mov, .mp4 or .m4v)");
-        const result = await ingestClip(path, { root, log });
+        // A clip picked twice becomes a second reel, never a rewrite of the first one.
+        const result = await ingestClip(path, { root, log, name: uniqueSlug(root, slugify(path)) });
         await applyReel(result.slug, { root });
+        projectOf(root, result.slug, projects);
         return json({ slug: result.slug });
+      }
+
+      if (pathname === "/api/project/open") {
+        if (typeof body.path !== "string" || !isAbsolute(body.path)) return fail("No project file given");
+        if (!existsSync(body.path)) return fail(`No such project: ${basename(body.path)}`);
+        const slug = openProject(root, body.path);
+        return json({ slug, url: await openEditor(slug) });
       }
 
       if (!isSlug(body.slug)) return fail("That is not a valid reel name");
@@ -433,9 +447,25 @@ export function createApp(opts: AppOptions = {}) {
         if (!VIDEO.has(extname(path).toLowerCase())) return fail("That is not a video file (.mov, .mp4 or .m4v)");
         if (!existsSync(join(root, "reels", slug, "index.html"))) await applyReel(slug, { root });
         const r = await importClip(slug, path, { root, log });
+        saveProject(root, slug);
         return json({ clip: r.name, piece: r.placed?.id, duration: r.duration, sound: r.sound, words: r.words });
       }
       if (pathname === "/api/open") return json({ url: await openEditor(slug) });
+      if (pathname === "/api/project/status") {
+        const { path } = projectOf(root, slug, projects);
+        return json({ name: nameOf(path), path, dirty: isDirty(root, slug) });
+      }
+      if (pathname === "/api/project/save") return json({ path: saveProject(root, slug).path });
+      if (pathname === "/api/project/saveas") {
+        if (typeof body.path !== "string" || !isAbsolute(body.path)) return fail("No file name given");
+        const path = body.path.endsWith(EXTENSION) ? body.path : body.path + EXTENSION;
+        return json({ path: saveProjectAs(root, slug, path).path, name: nameOf(path) });
+      }
+      if (pathname === "/api/project/close") {
+        closeEditor(slug);
+        if (body.discard === true) revertProject(root, slug);
+        return json({ ok: true });
+      }
       if (pathname === "/api/render") {
         const r = await renderReel(slug, { root });
         if (!r.ok) return fail("The export finished but is not a 1080x1920 H.264 file with sound", 500);
@@ -461,11 +491,7 @@ export function createApp(opts: AppOptions = {}) {
   }
 
   function close() {
-    for (const editor of editors.values()) {
-      editor.watcher.close();
-      editor.proc.kill();
-    }
-    editors.clear();
+    for (const slug of [...editors.keys()]) closeEditor(slug);
   }
 
   return { handle, close };

@@ -9,7 +9,7 @@
 - Privacy: clips are transcribed and cut on the user's Mac. Speech recognition is NVIDIA's Parakeet model, run locally. There is no account and no upload, and the app never posts anywhere: the user uploads the exported file to Instagram or TikTok themselves.
 - Output: a 1080x1920 H.264 MP4 with the sound levelled to -14 LUFS. Included: 7 transitions, 13 picture effects (such as glitch, VHS and colour split) and 19 sound effects.
 - Languages: Parakeet covers 25 European languages; only English has been tested. Whisper can be used for other languages.
-- Made by: Alex Kukharenko, a designer and builder in Berlin (https://alexkukharenko.com, https://www.linkedin.com/in/alexkukharenko).
+- Made by: Alex Kukharenko, a designer and builder (https://alexkukharenko.com, https://www.linkedin.com/in/alexkukharenko).
 - Built on HyperFrames by HeyGen (Apache-2.0), which provides the timeline editor and the renderer.
 
 ## Editing with a coding agent

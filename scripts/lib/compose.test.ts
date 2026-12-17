@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { audioTag, captionsHtml, indexHtml, layerTag, layerTags, pieceTag, textHash, zoomBlock } from "./compose";
+import { audioTag, captionsHtml, indexHtml, layerTag, layerTags, pieceTag, textHash, zoomBlock, zoomOrigin } from "./compose";
 import type { Piece, Resolved } from "./edit";
 
 const pieces: Piece[] = [
@@ -244,5 +244,33 @@ describe("captionsHtml", () => {
       groups: [...resolved.groups, { id: "g2", uids: ["w0-2"], start: 2.96, end: 3.6 }],
     };
     expect(captionsHtml(twice)).toContain('id="cap-w0-2"');
+  });
+});
+
+describe("reframe", () => {
+  const frame = { scale: 1.2, origin: [500, 1800] as [number, number] };
+  const screen = (scale: number, o: [number, number], p: [number, number]) => [0, 1].map((i) => o[i]! + scale * (p[i]! - o[i]!));
+
+  test("the fixed zoom is set at the start, so the editor shows it too", () => {
+    expect(zoomBlock([], 10, frame)).toBe('tl.set("#cam", { scale: 1.2, transformOrigin: "500px 1800px" }, 0);');
+    expect(zoomBlock([], 10)).toBe("");
+  });
+
+  test("a zoom on top of it keeps the focus point where it is on screen", () => {
+    const focus: [number, number] = [0.5, 0.32];
+    const f = [540, 0.32 * 1920];
+    // The point of the clip that the reframe puts under the focus…
+    const p = [0, 1].map((i) => frame.origin[i]! + (f[i]! - frame.origin[i]!) / frame.scale) as [number, number];
+    // …stays under it when zoomed.
+    const c = zoomOrigin(frame, focus, 1.15);
+    const [x, y] = screen(1.2 * 1.15, c, p);
+    expect(x).toBeCloseTo(f[0]!, 6);
+    expect(y).toBeCloseTo(f[1]!, 6);
+  });
+
+  test("a punch zoom returns to the reframe, not to no zoom", () => {
+    const code = zoomBlock([{ start: 1, end: 2, scale: 1.15, focus: [0.5, 0.32], type: "punch" }], 10, frame);
+    expect(code).toContain('tl.set("#cam", { scale: 1.2, transformOrigin: "500px 1800px" }, 2);');
+    expect(code).toContain("scale: 1.38,");
   });
 });

@@ -1,5 +1,6 @@
 import type { CutWord, Piece, Resolved, Zoom } from "./edit";
 import { mergeGrading, motionBlock, type Grading, type Layer } from "./effects";
+import type { Frame } from "./face";
 import type { Cue } from "./sounds";
 
 export const WIDTH = 1080;
@@ -107,7 +108,37 @@ export function audioTags(cues: Cue[]): string[] {
   });
 }
 
-function zoomCode(zoom: Zoom, filmEnd: number): string[] {
+/**
+ * With a fixed reframe (scale s about o), a zoom by z toward focus f on screen
+ * is one scale of z·s about c = (f(1 - z) + z·o(1 - s)) / (1 - z·s).
+ */
+export function zoomOrigin(frame: Frame, focus: [number, number], z: number): [number, number] {
+  const s = frame.scale;
+  return [0, 1].map((i) => {
+    const f = focus[i]! * [WIDTH, HEIGHT][i]!;
+    return z * s === 1 ? f : (f * (1 - z) + z * frame.origin[i]! * (1 - s)) / (1 - z * s);
+  }) as [number, number];
+}
+
+function framedZoomCode(zoom: Zoom, filmEnd: number, frame: Frame): string[] {
+  const { start, type } = zoom;
+  const toEnd = zoom.end >= filmEnd - 0.2;
+  const end = toEnd ? filmEnd : zoom.end;
+  const length = end - start;
+  const px = (p: [number, number]) => `"${n(p[0])}px ${n(p[1])}px"`;
+  const rest = `{ scale: ${n(frame.scale)}, transformOrigin: ${px(frame.origin)} }`;
+  const zoomed = `{ scale: ${n(frame.scale * zoom.scale)}, transformOrigin: ${px(zoomOrigin(frame, zoom.focus, zoom.scale))} }`;
+  const tween = (from: string, to: string, duration: number, ease: string, at: number) =>
+    `tl.fromTo("#cam", ${from}, { ...${to}, duration: ${n(duration)}, ease: "${ease}", immediateRender: false }, ${n(at)});`;
+  if (type === "punch") return [`tl.set("#cam", ${zoomed}, ${n(start)});`, ...(toEnd ? [] : [`tl.set("#cam", ${rest}, ${n(end)});`])];
+  if (type === "push") return [tween(rest, zoomed, length, "none", start), ...(toEnd ? [] : [`tl.set("#cam", ${rest}, ${n(end)});`])];
+  const zoomIn = Math.min(0.4, length * 0.4);
+  const zoomOut = Math.min(0.35, length * 0.35);
+  return [tween(rest, zoomed, zoomIn, "power2.out", start), tween(zoomed, rest, zoomOut, "power2.inOut", end - zoomOut)];
+}
+
+function zoomCode(zoom: Zoom, filmEnd: number, frame?: Frame): string[] {
+  if (frame) return framedZoomCode(zoom, filmEnd, frame);
   const { start, scale, type } = zoom;
   // A zoom that stops within a few frames of the end runs to the end instead,
   // so the picture never jumps back for the last frames.
@@ -138,8 +169,9 @@ export const ZOOM_START = "/* reel-zoom:start */";
 export const ZOOM_END = "/* reel-zoom:end */";
 
 /** The zoom code that goes between the markers in the root script. */
-export function zoomBlock(zooms: Zoom[], filmEnd: number): string {
-  return zooms.flatMap((z) => zoomCode(z, filmEnd)).join("\n      ");
+export function zoomBlock(zooms: Zoom[], filmEnd: number, frame?: Frame): string {
+  const base = frame ? [`tl.set("#cam", { scale: ${n(frame.scale)}, transformOrigin: "${n(frame.origin[0])}px ${n(frame.origin[1])}px" }, 0);`] : [];
+  return [...base, ...zooms.flatMap((z) => zoomCode(z, filmEnd, frame))].join("\n      ");
 }
 
 export type IndexOptions = {
@@ -148,6 +180,8 @@ export type IndexOptions = {
   cues?: Cue[];
   /** Empty seconds after the reel, so pieces can be moved around in the editor. */
   room?: number;
+  /** A fixed zoom that puts the eyes on the eye line. */
+  frame?: Frame;
 };
 
 /**
@@ -159,7 +193,7 @@ export type IndexOptions = {
 export function indexHtml(resolved: Resolved, opts: IndexOptions): string {
   const duration = n(resolved.duration + (opts.room ?? 0));
   const cues = opts.cues ?? [];
-  const zooms = zoomBlock(resolved.zooms, resolved.duration);
+  const zooms = zoomBlock(resolved.zooms, resolved.duration, opts.frame);
   const videos = [...opts.pieces]
     .sort((a, b) => a.start - b.start)
     .map((p) => pieceTag(p, opts.look))
@@ -214,8 +248,11 @@ export type CaptionOptions = {
   uppercase?: boolean;
   /** Centre line of the captions in px from the top. Default sits 650 px above the bottom edge. */
   y?: number;
-  /** Where an emoji pops: above the line (default) or beside it. */
-  emoji?: "above" | "beside";
+  /** Where an emoji pops: above the line (default), beside it, or "zone": centred on `emojiY` (the space above the head or under the caption). */
+  emoji?: "above" | "beside" | "zone";
+  emojiY?: number;
+  /** With emoji "zone": its height in px when the space is tight. */
+  emojiSize?: number;
 };
 
 const FONT = "Montserrat";
@@ -245,7 +282,7 @@ export function captionsHtml(resolved: Resolved, opts: CaptionOptions = {}): str
   // Style classes sit on each group, not on the root: the renderer scopes a
   // sub-composition by its root, so a rule keyed off the root's own class
   // cannot match.
-  const groupClass = `cap-group cap-${style}${opts.emoji === "beside" ? " cap-emoji-beside" : ""}`;
+  const groupClass = `cap-group cap-${style}${opts.emoji === "beside" ? " cap-emoji-beside" : opts.emoji === "zone" && opts.emojiY !== undefined ? " cap-emoji-zone" : ""}`;
   const byUid = new Map(resolved.words.map((w) => [w.uid, w]));
 
   const markup: string[] = [];
@@ -347,6 +384,9 @@ export function captionsHtml(resolved: Resolved, opts: CaptionOptions = {}): str
     .cap-emoji-beside .cap-emoji {
       left: 100%; right: auto; bottom: auto; top: 50%; margin: -0.5em 0 0 0.22em;
       font-size: 1.25em; text-align: left;
+    }
+    .cap-emoji-zone .cap-emoji {
+      bottom: auto; top: 50%; margin: calc(${n((opts.emojiY ?? 0) - y)}px - 0.5em) 0 0;${opts.emojiSize ? ` font-size: ${n(opts.emojiSize)}px;` : ""}
     }
   </style>
   <div id="root" data-composition-id="captions" data-width="${WIDTH}" data-height="${HEIGHT}">

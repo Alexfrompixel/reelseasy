@@ -2,6 +2,7 @@ import {
   copies, effectGrading, EFFECT_NAMES, GLITCH_AFTER, GLITCH_BEFORE, isMotionEffect, TRANSITIONS, transitionSound,
   type Layer, type Motion, type TransitionType,
 } from "./effects";
+import type { Face, Frame } from "./face";
 import type { Moment } from "./sounds";
 import type { Word } from "./transcript";
 
@@ -60,7 +61,11 @@ export type Edit = {
      * Where an emoji pops: "above" the caption line (the default), or "beside"
      * it, for close-up footage where above would land on the speaker's mouth.
      */
-    emoji?: "above" | "beside";
+    emoji?: "above" | "beside" | "zone";
+    /** With emoji "zone": where its centre goes, in px from the top: the space above the head or under the caption. */
+    emojiY?: number;
+    /** With emoji "zone": the emoji's height in px, when the space is tight. */
+    emojiSize?: number;
     /** Corrected spelling per word id, for names the transcript got wrong. */
     fixes?: Record<string, string>;
     /** Word ids that stay in the accent colour after they are spoken. */
@@ -105,6 +110,10 @@ export type Edit = {
   }[];
   /** HyperFrames colour-grading payload, e.g. {"preset":"warm-daylight","intensity":0.8}. */
   look?: Record<string, unknown>;
+  /** The speaker's face, found at ingest. */
+  face?: Face;
+  /** A fixed zoom of the whole picture so the eyes sit on the eye line. Written from `face`. */
+  frame?: Frame;
 };
 
 /**
@@ -205,6 +214,54 @@ function quietRanges(
   }
   if (at < duration) quiet.push([at, duration]);
   return quiet;
+}
+
+export type Retake = { range: Range; text: string; retakeAt: number };
+
+const FILLER = new Set(["um", "uh", "er", "ah", "hmm"]);
+const plain = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+
+/**
+ * Drop false starts. When a phrase after a pause opens with the same words as
+ * an earlier phrase (three or more in a row, covering at least half of the
+ * earlier one), the speaker restarted: the earlier phrase and everything
+ * between are cut and the last take stays. Phrases are the keeps.
+ * shortcut: only whole phrases go, so a stumble and its fix inside one breath stay; cutting mid-phrase needs exact word times.
+ */
+export function dropRetakes(keeps: Range[], words: Word[], opts: { window?: number } = {}): { keeps: Range[]; dropped: Retake[] } {
+  const window = opts.window ?? 30;
+  const inside = keeps.map(([s, e]) => words.filter((w) => (w.start + w.end) / 2 >= s && (w.start + w.end) / 2 < e));
+  const said = inside.map((ws) => ws.map((w) => plain(w.text)).filter((t) => t && !FILLER.has(t)));
+  const run = (a: string[], b: string[]) => {
+    let best = 0;
+    for (let i = 0; i < 2; i++)
+      for (let j = 0; j < 3; j++) {
+        let n = 0;
+        while (a[i + n] !== undefined && a[i + n] === b[j + n]) n++;
+        best = Math.max(best, n);
+      }
+    return best;
+  };
+
+  const retakeAt = new Map<number, number>();
+  for (let j = 1; j < keeps.length; j++) {
+    for (let i = 0; i < j; i++) {
+      if (keeps[i]![0] < keeps[j]![0] - window) continue;
+      const n = run(said[i]!, said[j]!);
+      if (n >= 3 && n >= said[i]!.length / 2) {
+        for (let k = i; k < j; k++) retakeAt.set(k, keeps[j]![0]);
+        break;
+      }
+    }
+  }
+  return {
+    keeps: keeps.filter((_, k) => !retakeAt.has(k)),
+    dropped: [...retakeAt.keys()].sort((a, b) => a - b).map((k) => ({
+      range: keeps[k]!,
+      text: inside[k]!.map((w) => w.text).join(" "),
+      retakeAt: retakeAt.get(k)!,
+    })),
+  };
 }
 
 /** Remove `cuts` from `keeps`; leftovers shorter than 0.1 s are dropped. */
@@ -548,7 +605,7 @@ export function resolveEdit(
       anchorProblem(`${what}: lasts ${round(end - start)}s on the timeline, needs at least 0.2s`);
       return;
     }
-    zooms.push({ start, end, scale, focus: z.focus ?? [0.5, 0.38], type: z.type ?? "smooth" });
+    zooms.push({ start, end, scale, focus: z.focus ?? (edit.face ? [0.5, 0.34] : [0.5, 0.38]), type: z.type ?? "smooth" });
     if (z.sound) zoomSounds.push({ key: `zoom-${i}`, at: start, sound: z.sound });
   });
   zooms.sort((a, b) => a.start - b.start);

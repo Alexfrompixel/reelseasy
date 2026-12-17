@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   cutDuration,
+  dropRetakes,
   editPieces,
   groupCaptions,
   piecesFromKeeps,
@@ -556,5 +557,60 @@ describe("transitions and effects", () => {
       effects: [{ from: "w0", to: "w1", effect: "sparkle" }, { from: "w0", effect: "glitch" }, { from: "w0", to: "w1", effect: "blur", strength: 3 }],
     };
     expect(() => resolveEdit(bad, words)).toThrow(/unknown type "wobble".*already has a transition.*unknown effect "sparkle".*needs "to".*strength 3/s);
+  });
+});
+
+describe("dropRetakes", () => {
+  // One word per 0.3 s inside each phrase; phrases are the keeps.
+  const phrases = (lines: string[]) => {
+    const words: Word[] = [];
+    const keeps: Range[] = [];
+    let t = 0;
+    for (const line of lines) {
+      const start = t;
+      for (const text of line.split(" ")) {
+        words.push(w(words.length, text, t, t + 0.25));
+        t += 0.3;
+      }
+      keeps.push([start, t]);
+      t += 1;
+    }
+    return { words, keeps };
+  };
+
+  test("false starts before a full take are dropped, the last take stays", () => {
+    const { words, keeps } = phrases([
+      "and that changed everything.",
+      "Then she said",
+      "the best tool, the best.",
+      "And then she said the best tool.",
+      "And then she said the best tool is free.",
+      "Maybe it's a habit, practice, practice.",
+      "Maybe it's a habit, practice, and the people you ask.",
+    ]);
+    const { keeps: kept, dropped } = dropRetakes(keeps, words);
+    expect(kept).toEqual([keeps[0]!, keeps[4]!, keeps[6]!]);
+    expect(dropped.map((d) => d.text)).toEqual([
+      "Then she said",
+      "the best tool, the best.",
+      "And then she said the best tool.",
+      "Maybe it's a habit, practice, practice.",
+    ]);
+    expect(dropped[0]!.retakeAt).toBe(keeps[4]![0]);
+  });
+
+  test("a deliberate repeat of a short opening is not a retake", () => {
+    const { words, keeps } = phrases([
+      "Maybe it's speed.",
+      "Maybe it's price.",
+      "I don't know what to do with my life right now.",
+      "I don't know why.",
+    ]);
+    expect(dropRetakes(keeps, words).keeps).toEqual(keeps);
+  });
+
+  test("a repeat far away is not a retake", () => {
+    const { words, keeps } = phrases(["what is left for us", ...Array.from({ length: 30 }, (_, i) => `alpha${i} beta${i} gamma${i}`), "what is left for us"]);
+    expect(dropRetakes(keeps, words, { window: 20 }).dropped).toEqual([]);
   });
 });

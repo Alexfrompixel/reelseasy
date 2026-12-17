@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { BRAND, studioSkinCss, studioSkinJs, TOKENS, tokensCss } from "./theme";
+import { BRAND, previewTuningJs, studioSkinCss, studioSkinJs, TOKENS, tokensCss } from "./theme";
 
 /** WCAG contrast ratio of two #rrggbb colours. */
 function contrast(a: string, b: string): number {
@@ -71,5 +71,43 @@ describe("the skin over the timeline editor", () => {
     const js = studioSkinJs();
     expect(js.trim().startsWith("(() => {")).toBe(true);
     expect(js).not.toMatch(/fetch\(|XMLHttpRequest|https:\/\//);
+  });
+});
+
+describe("smooth playback in the preview", () => {
+  class Media {
+    paused = true;
+    sets: number[] = [];
+    rate = 1;
+    get playbackRate() {
+      return this.rate;
+    }
+    set playbackRate(value: number) {
+      this.rate = value;
+      this.sets.push(value);
+    }
+  }
+  const page: { devicePixelRatio: number } = { devicePixelRatio: 2 };
+  new Function("window", "HTMLMediaElement", previewTuningJs())(page, Media);
+
+  test("leaves a playing piece alone when the player only wants a tiny speed nudge", () => {
+    const v = new Media();
+    v.paused = false;
+    for (const rate of [1.03, 1.1, 0.97, 0.9, 1]) v.playbackRate = rate;
+    expect(v.sets).toEqual([]);
+  });
+
+  test("still follows a real change of speed, and any speed set before play", () => {
+    const v = new Media();
+    v.playbackRate = 1.05;
+    v.paused = false;
+    v.playbackRate = 1.5;
+    v.playbackRate = 1.545;
+    v.playbackRate = 0.5;
+    expect(v.sets).toEqual([1.05, 1.5, 0.5]);
+  });
+
+  test("draws effects at the reel's own size, not at four times that on a Retina screen", () => {
+    expect(page.devicePixelRatio).toBe(1);
   });
 });

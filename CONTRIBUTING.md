@@ -24,7 +24,7 @@ Never attach a clip with someone in it who has not agreed to that.
 
 ## What may not go into the repository
 
-- Videos, exports or reels of yours: `inbox/`, `reels/` and `exports/` are ignored by git on purpose.
+- Videos, exports, reels or project files of yours: `inbox/`, `reels/` and `exports/` are ignored by git on purpose, and project files live outside the repository. Test data must be made up: no words, faces or names from your own clips.
 - Sound files you do not have the right to hand out. New sounds must be CC0 or your own, with the source added to `sfx/CREDITS.md`.
 
 By contributing you agree that your contribution is licensed under the Apache License 2.0, like the rest of the code.

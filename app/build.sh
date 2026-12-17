@@ -49,8 +49,36 @@ cat > "$APP/Contents/Info.plist" <<'EOF'
   <dict>
     <key>NSAllowsLocalNetworking</key><true/>
   </dict>
+  <key>UTExportedTypeDeclarations</key>
+  <array>
+    <dict>
+      <key>UTTypeIdentifier</key><string>com.reelseasy.project</string>
+      <key>UTTypeDescription</key><string>ReelsEasy project</string>
+      <key>UTTypeIconFile</key><string>AppIcon</string>
+      <key>UTTypeConformsTo</key>
+      <array>
+        <string>com.apple.package</string>
+        <string>public.composite-content</string>
+      </array>
+      <key>UTTypeTagSpecification</key>
+      <dict>
+        <key>public.filename-extension</key>
+        <array><string>reelseasy</string></array>
+      </dict>
+    </dict>
+  </array>
   <key>CFBundleDocumentTypes</key>
   <array>
+    <dict>
+      <key>CFBundleTypeName</key><string>ReelsEasy project</string>
+      <key>CFBundleTypeRole</key><string>Editor</string>
+      <key>LSHandlerRank</key><string>Owner</string>
+      <key>LSTypeIsPackage</key><true/>
+      <key>LSItemContentTypes</key>
+      <array>
+        <string>com.reelseasy.project</string>
+      </array>
+    </dict>
     <dict>
       <key>CFBundleTypeName</key><string>Video clip</string>
       <key>CFBundleTypeRole</key><string>Viewer</string>
@@ -66,4 +94,6 @@ cat > "$APP/Contents/Info.plist" <<'EOF'
 EOF
 
 codesign --force --sign - "$APP" >/dev/null 2>&1 || true
+# Tell Finder about the .reelseasy project files, so they show as one document and open here.
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP" >/dev/null 2>&1 || true
 echo "Built: $APP"

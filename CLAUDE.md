@@ -9,8 +9,8 @@ A reel can be edited two ways, and they share one project:
 
 ## How a reel gets made
 
-1. The user drops a clip in `inbox/`, or on the ReelsEasy icon in the Dock.
-2. `bun scripts/reel.ts ingest inbox/<clip>` transcribes it, finds the silences, makes the working copy and writes `reels/<slug>/edit.json` with a proposed cut. It prints the transcript with word ids (`w12`) and the real pause after each phrase. (The app does this step itself for a dropped clip.) The speech model leaves out "um" and "uh", and can turn one into a wrong word; where a pause holds half a second or more of sound with no words, the transcript says so. Cut those by shortening the keep.
+1. In the app the user presses New reel and picks a clip, or drops one on the ReelsEasy icon in the Dock. From chat, the clip is usually in `inbox/`.
+2. `bun scripts/reel.ts ingest inbox/<clip>` transcribes it, finds the silences, makes the working copy and writes `reels/<slug>/edit.json` with a proposed cut. It prints the transcript with word ids (`w12`) and the real pause after each phrase. It also finds the speaker's face and lays the reel out around it (see "Everything has a space on screen" below), drops false starts, and saves the reel as a project file (see "Project files"). (The app does this step itself for a picked or dropped clip.) The speech model leaves out "um" and "uh", and can turn one into a wrong word; where a pause holds half a second or more of sound with no words, the transcript says so. Cut those by shortening the keep.
 3. Read that transcript and write the creative decisions into `edit.json` (below). Tell the user the plan in a few lines and wait for their OK before rendering, unless they said not to ask.
 4. `bun scripts/reel.ts build <slug>` applies the edit. It is always safe: see "Two editors, one project".
 5. A second video (b-roll, a screen recording, another take) comes in with `bun scripts/reel.ts import <slug> <clip>`: see "Bringing in another clip".
@@ -41,16 +41,17 @@ The editor timeline is longer than the reel: there is empty "working room" after
 
 All times are in the SOURCE clip: seconds, or word ids from the transcript. Word ids survive any change to the cut, so prefer them.
 
-- `keeps`: the first cut, source ranges in order. Start from the proposal (speech between pauses of 0.45 s or more, padded 0.1 s). A pause is silence plus any sound that holds no words: clicks, breaths and room noise do not become pieces. Sound of 0.6 s or more with no words is kept, in case the speech model missed something. Only used until the first build; after that `pieces` is the cut.
+- `keeps`: the first cut, source ranges in order. Start from the proposal (speech between pauses of 0.45 s or more, padded 0.1 s). A pause is silence plus any sound that holds no words: clicks, breaths and room noise do not become pieces. Sound of 0.6 s or more with no words is kept, in case the speech model missed something. False starts are dropped: when a phrase after a pause opens with the same three or more words as an earlier phrase (and those cover at least half of it), the earlier phrase and everything between are cut and the last take stays; `ingest` lists each one as "Retake dropped". A stumble fixed inside one breath, with no pause, is not caught: cut it by hand. Only used until the first build; after that `pieces` is the cut.
 - `pieces`: written by the pipeline. Each is `{id, start, src: [from, to]}`, plus `file` when it plays an imported clip and `muted` when it is silent.
 - `clips`: written by `import`: the videos brought into this reel, by name, with length, whether they have sound, and how many words.
-- `captions.fixes`: `{"w5": "ReelsEasy"}` corrects a misheard word. `emphasis`: word ids that stay in the accent colour. `hide`: spoken but not captioned. `style`: `highlight` (all words shown, the spoken one lights up) or `reveal` (words pop in one by one). `maxWords`: 2 to 3 for energy, up to 5 for calm. `y`: caption centre in px from the top (default 1270). `accent`, `uppercase`. `emoji`: `above` (default) pops emojis over the caption line, `beside` puts them at the end of it; use `beside` when the face is close to the camera, or `above` lands on the mouth.
-- `zooms`: `{"from": "w15", "to": "w18", "scale": 1.18, "focus": [0.5, 0.4], "type": "punch", "sound": "whoosh-in"}`. Types: `punch` (hard cut in and out), `smooth` (eases in and out), `push` (slow creep over the whole range, then a cut back). `focus` is the point to zoom toward as fractions of the frame; put it on the face. Scale 1.1 to 1.3 is the useful range. Zooms must not overlap.
-- `emojis`: `{"word": "w23", "emoji": "⚡", "sound": "pop"}` pops the emoji above the caption when that word is spoken. A few per reel, not one per line.
+- `captions.fixes`: `{"w5": "ReelsEasy"}` corrects a misheard word. `emphasis`: word ids that stay in the accent colour. `hide`: spoken but not captioned. `style`: `highlight` (all words shown, the spoken one lights up) or `reveal` (words pop in one by one). `maxWords`: 2 to 3 for energy, up to 5 for calm. `y`: caption centre in px from the top (default 1270; set from the face at ingest). `accent`, `uppercase`. `emoji`: `zone` puts emojis centred on `emojiY` (set at ingest: the space above the head, else the space under the caption where the hands are; `emojiSize` shrinks them when that space is tight), `above` pops them over the caption line, `beside` at the end of it.
+- `zooms`: `{"from": "w15", "to": "w18", "scale": 1.18, "focus": [0.5, 0.4], "type": "punch", "sound": "whoosh-in"}`. Types: `punch` (hard cut in and out), `smooth` (eases in and out), `push` (slow creep over the whole range, then a cut back). `focus` is the point to zoom toward as fractions of the frame as it is seen; left out, it is the eyes when the face is known. Scale 1.1 to 1.3 is the useful range. Zooms must not overlap.
+- `emojis`: `{"word": "w23", "emoji": "⚡", "sound": "pop"}` pops the emoji when that word is spoken, where `captions.emoji` places it. A few per reel, not one per line.
 - `sounds`: `[{"at": "w29", "sound": "typing-long", "until": "w30", "volume": 0.4}]` for a sound at any moment. `until` trims a long sound and fades it.
 - `transitions`: `{"into": "w15", "type": "glitch"}` puts a transition on the cut that leads into a piece. `into` is a word (the piece that holds it) or a piece id (`"p4"`, `"c-take2"`). Types: `glitch`, `whip`, `zoom`, `flash`, `blur`, `dip` (to black), `shake`. Glitch, whip and zoom come with a sound; `"sound": "impact"` picks another, `"sound": false` none. A cut with no entry stays a hard cut. The first piece has no cut before it.
 - `effects`: `{"from": "w20", "to": "w21", "effect": "glitch", "strength": 0.5, "sound": "glitch"}` changes the picture for that stretch. Effects: `glitch`, `rgb` (colour split), `vhs`, `crt`, `film`, `pixelate`, `blur`, `glow`, `bw`, `halftone`, `ascii`, `shake`, and `flash` (needs only `from`). Strength runs to 1; 0.5 is the standard amount.
 - `inserts`: `{"clip": "broll", "at": "w22", "until": "w28", "mode": "pip"}` shows an imported clip over the speaker while the voice carries on. `mode`: `cover` (full frame, the default) or `pip` (a window in the top right; `"corner": "top-left"` moves it). `from` is where in the clip to start. Silent unless `volume` is set; with volume, its speech is captioned.
+- `face` and `frame`: written at ingest. `face` is where the speaker's face is in the clip (eyes, chin, top of the head, width, as fractions of the frame), found with Apple's Vision framework on this Mac. `frame` is a fixed zoom of the whole picture (`scale` about `origin`, in px) that puts the eyes on the eye line, 610 px from the top. Zooms are applied on top of it and come back to it. Without a face neither is written and the default layout stays.
 - `look`: a HyperFrames grade, e.g. `{"preset": "warm-daylight", "intensity": 0.8}`. Presets: `node_modules/.bin/hyperframes media-treatment --capability presets --json`. Leave it out for no grade.
 
 ## Bringing in another clip
@@ -61,7 +62,19 @@ All times are in the SOURCE clip: seconds, or word ids from the transcript. Word
 - `--after p3` puts it right after that piece and moves the rest along. `--from 1.5 --to 9.7` uses only that part of the clip.
 - `--no-place` keeps it off the timeline, for use in `inserts`: that is the way to show b-roll over the voice.
 
-In the app, a clip waiting in `inbox/` has "Add to a reel…" next to "Start a reel". It does the first of these.
+The app has no button for this yet: bring a clip in from chat.
+
+## Project files
+
+Every reel is saved as one `<name>.reelseasy` file, by default in `~/Movies/ReelsEasy/` (the `REELSEASY_PROJECTS` setting moves that folder). Finder shows the file as one document and opens it in ReelsEasy. Inside it is the whole reel folder: edit, timeline, captions and the converted video. It works on its own when moved, backed up or sent.
+
+- `reels/<slug>/` is the working copy. Everything here (the pipeline, the editor, chat edits) works on it, never on the file itself.
+- Changes are unsaved until Save. In the app that is File > Save (Cmd+S) or Save As (Cmd+Shift+S). From chat it is `bun scripts/reel.ts save <slug>`. Do not save for the user unless they ask: the file is their saved version.
+- Leaving the editor, opening another reel or quitting with unsaved changes asks Save, Don't Save or Cancel. Don't Save puts the saved file back over the working copy.
+- A working copy left over after a crash is kept, with its unsaved work, and is used the next time that file is opened.
+- Which file belongs to which working copy, and the recent files on the start screen, are kept in `.reelseasy/projects.json`. A reel with no file yet (made from chat, or before project files existed) gets one in the default folder the next time the start screen loads.
+- Copies are clones on the Mac's disk (APFS), so a project file costs almost no extra space until something in it changes.
+- Exports are still named after the slug (`exports/<slug>.mp4`), not after a name given with Save As.
 
 ## Sound pack
 
@@ -79,12 +92,13 @@ Licences are in `sfx/CREDITS.md`. Five sounds are CC0 and are in the repository.
 
 `ReelsEasy.app` in the project folder is a native window around a local server. Build it with `bash app/build.sh` (needs only the Xcode command line tools). It is not in git, and it remembers where this folder is, so rebuild it if the folder moves.
 
-- The app starts `bun scripts/reel.ts serve` on 127.0.0.1:4310 and stops it on quit. The server lists reels, ingests clips, starts the timeline editor on a reel (one HyperFrames Studio process per open reel, from port 4311) and exports.
+- The app starts `bun scripts/reel.ts serve` on 127.0.0.1:4310 and stops it on quit. The server lists recent project files, opens and saves them, ingests clips, starts the timeline editor on a reel (one HyperFrames Studio process per open reel, from port 4311) and exports.
 - **Editing by chat is set up from the app.** The first time the reel list opens it asks whether the user edits with Claude Code or Codex (the coding agent from the makers of ChatGPT). Picking one writes a small script into `.reelseasy/` and opens it in Terminal: it goes to this folder and starts that tool, which then reads this file (Codex reads `AGENTS.md`, which points here). The answer is kept in `.reelseasy.json`; afterwards the list has an "Ask Claude" or "Ask Codex" button. ReelsEasy itself contains no AI and sends nothing anywhere. Only the Claude Code path has been tried; Codex is untested.
 - No accounts. Requests are refused unless they come from the app's own page. Every request the editor page made in testing went to localhost.
 - The timeline editor is HyperFrames Studio (Apache-2.0), shown under our own skin. Inside the app window the skin (`scripts/lib/theme.ts`, served as `/skin.css` and `/skin.js`) forces Studio dark in our navy and blue, puts the ReelsEasy mark where the HeyGen logo was, and hides what belongs to HeyGen's own product: "Install the desktop app", "Share", the theme switch, "Describe a change to the agent", and Studio's Export. In a plain browser Studio shows unskinned.
 - **Export from "All Reels".** Studio's own Export renders the whole editor timeline, including the empty working room at the end; that is why the skin hides it.
 - The skin works by Studio's own colour variables and by the words on its buttons. After any HyperFrames update, open a reel in the app and look: a renamed button comes back, a renamed variable goes warm grey.
+- **Smooth playback.** The app also loads `/preview.js` (`previewTuningJs` in `scripts/lib/theme.ts`) into the editor's video preview. It stops two things that made playback stutter: tiny speed corrections that freeze the picture in WebKit, and effects drawn at four times the reel's size on a Retina screen. It never touches exports. After any HyperFrames update, play a reel with many cuts and one with effects to see that it still holds.
 - Colours live in `TOKENS` in `scripts/lib/theme.ts`: navy surfaces, blue for controls, the logo's coral-to-magenta only on the mark. Logo and icon files are in `brand/`, rebuilt from `brand/source/` by `bash brand/build.sh`.
 - The name is ReelsEasy (site: reelseasy.com). The plan for a packaged, signed release is `docs/architecture.md`.
 - To see the app's pages without the app: `bun scripts/reel.ts serve`, then open http://127.0.0.1:4310 in a browser.
@@ -96,7 +110,7 @@ Licences are in `sfx/CREDITS.md`. Five sounds are CC0 and are in the repository.
 - Cuts belong on silences. Word timings are approximate (about 0.2 s); the silences in `work/silences.json` are exact. Never trim a piece to a word time without leaving padding.
 - Platform UI covers the top 168 px and everything below 1330 px of the 1920 px frame. Captions and emojis stay between those lines.
 - The first frame is the thumbnail: it needs a face and a caption, never black. When the reel opens on speech (first word within 0.6 s), the first caption is on screen from frame 0 at full size; a reel that opens on a longer silence has no caption there, so trim the start.
-- Look at where the face is before choosing zooms and emojis. In a selfie the face fills the frame: the default zoom focus and an emoji above the caption can both land on the mouth. Set `focus` to the face in the snapshot and use `captions.emoji: "beside"`.
+- **Everything has a space on screen** (Alex's layout): eyes on the eye line a third of the way down, captions just under the chin, emojis above the head or, when there is no room there, under the caption where the hands are. `ingest` does this from the face; `bun scripts/reel.ts layout <slug>` does it again on an existing reel (it overwrites `frame`, `captions.y` and the emoji placement). A zoom with no `focus` aims at the eyes. Look at a snapshot anyway: the top of the head is estimated, and a second person or a turned head can fool the face finder.
 - Sound is levelled to -14 LUFS with one fixed gain. Phone clips are quiet with loud peaks, so a limiter holds the peaks at -2 dB; `ingest` says "peaks limited" when it did. If a clip needs more than about 20 dB, it was recorded too quietly and will hiss.
 - Restart the app (or `serve`) after changing code in `scripts/`: a running server keeps the old code and rewrites open reels with it.
 - Never write `index.html` wholesale on a built reel, and never edit `compositions/captions.html` by hand: the first is shared with the editor, the second is regenerated. Go through `edit.json` and `build`.
@@ -121,7 +135,8 @@ Tested on 22 November 2026 on the same reel, with two more clips made from the s
 
 Not proven:
 
-- No clip filmed on a real iPhone yet. The HDR step ran, but on footage that was only labelled HDR, so its colours are still unchecked on a real HDR clip.
+- One real iPhone clip (HDR, 4K) has been ingested, on 17 December 2026; whether its colours look right after the HDR step has not been judged by eye yet.
+- Retakes and the face layout were tried on that one clip only: four false starts were dropped and nothing else; the layout was checked in stills (eyes on the line, captions under the chin, an emoji under the caption, a zoom keeping the eyes on the line). The top of the head is an estimate from the face box.
 - Nobody has dragged with a mouse yet: the automated browser could not drive Studio's drag handling. Whether Studio lets a piece be dropped between two others, or needs free space first, is unknown.
 - Not yet tried by hand: dropping a clip on the Dock icon, retyping a caption in Studio, changing a grade in Studio, Studio's keyboard shortcuts inside the app window.
 - The limiter's effect on the voice was measured (about 12% of the speech touches it, 4% by more than 3 dB) but not listened to.

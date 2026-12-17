@@ -13,17 +13,20 @@ import {
   piecesFromKeeps,
   resolveEdit,
   snapKeeps,
+  dropRetakes,
   speechKeeps,
   timelineEnd,
   workRoom,
   type Edit,
   type Piece,
+  type Range,
 } from "./edit";
 import {
   displaySize, FPS, isHdr, levelFilter, levelGain, normaliseArgs, parseSilences, slugify, targetSize, TARGET_LUFS,
   type Level, type ProbeStream, type Size,
 } from "./media";
 import { motionBlock } from "./effects";
+import { findFace, layoutFor, sampleTimes, type Face } from "./face";
 import {
   addPiece, captionFixes, closeHoles, droppedLayers, findHoles, openGap, readPieces, reflowIndex, releaseMoved, withLength,
 } from "./project";
@@ -36,6 +39,36 @@ const hyperframes = (root: string) => join(root, "node_modules/.bin/hyperframes"
 const reelDir = (root: string, slug: string) => join(root, "reels", slug);
 const readJson = async <T>(path: string) => (await Bun.file(path).json()) as T;
 const pretty = (value: unknown) => JSON.stringify(value, null, 2) + "\n";
+
+/**
+ * Lay a reel out around the speaker's face: zoom so the eyes sit on the eye
+ * line, captions under the chin, emojis above the head. Without a face the
+ * edit is left as it is.
+ */
+export function placeByFace(edit: Edit, face: Face | undefined): string {
+  if (!face) return "No face found: the default layout stays.";
+  const layout = layoutFor(face);
+  edit.face = face;
+  if (layout.frame) edit.frame = layout.frame;
+  else delete edit.frame;
+  const { emojiY: _y, emojiSize: _size, ...captions } = edit.captions ?? {};
+  edit.captions = {
+    ...captions,
+    y: layout.captionY,
+    emoji: layout.emoji,
+    ...(layout.emojiY ? { emojiY: layout.emojiY } : {}),
+    ...(layout.emojiSize ? { emojiSize: layout.emojiSize } : {}),
+  };
+  return `Face found: ${layout.frame ? `zoomed ${layout.frame.scale.toFixed(2)}x so the eyes sit on the eye line` : "eyes already on the eye line"}, captions at ${layout.captionY} px under the chin, emojis ${layout.emoji === "zone" ? `${layout.emojiY! < layout.captionY ? "above the head" : "under the caption"} at ${layout.emojiY} px` : "beside the caption (no free space above the head or under the caption)"}.`;
+}
+
+/** Find the face in a reel's working copy, over the given kept ranges. */
+export async function reelFace(root: string, dir: string, keeps: Range[], log: (line: string) => void): Promise<Face | undefined> {
+  return findFace(root, join(dir, "assets", "source.mp4"), sampleTimes(keeps)).catch((error: Error) => {
+    log(`Face layout skipped: ${error.message}`);
+    return undefined;
+  });
+}
 
 export async function run(cmd: string[], opts: { cwd?: string; quiet?: boolean } = {}) {
   // HyperFrames reports usage to its maker unless told not to. Nothing here leaves this Mac.
@@ -145,7 +178,7 @@ export async function applyReel(
     // from the editor may have lost words that effects point at: skip those.
     const resolved = resolveEdit(edit, words, { pieces, lenient: Boolean(edit.pieces?.length) });
     const cues = planCues(resolved.moments, pack, resolved.duration);
-    index = indexHtml(resolved, { pieces, look: edit.look, cues, room: workRoom(pieces) });
+    index = indexHtml(resolved, { pieces, look: edit.look, cues, room: workRoom(pieces), frame: edit.frame });
     changed = (await writeIfChanged(indexPath, index)) || changed;
     changed = (await writeIfChanged(captionsPath, captionsHtml(resolved, edit.captions))) || changed;
     return finish(resolved, cues.length, resolved.skipped);
@@ -190,7 +223,7 @@ export async function applyReel(
     duration: resolved.duration,
     room: workRoom(pieces),
     cues,
-    zooms: zoomBlock(resolved.zooms, resolved.duration),
+    zooms: zoomBlock(resolved.zooms, resolved.duration, edit.frame),
     layers: resolved.layers,
     motion: motionBlock(resolved.motions),
     look: edit.look,
@@ -433,7 +466,9 @@ export async function ingestClip(clip: string, opts: IngestOptions = {}) {
   await Bun.file(raw).delete();
   const length = (await probe(working)).duration;
 
-  const keeps = snapKeeps(speechKeeps(silences, length, { words }), FPS, length);
+  const { keeps: unique, dropped: retakes } = dropRetakes(speechKeeps(silences, length, { words }), words);
+  const keeps = snapKeeps(unique, FPS, length);
+  for (const r of retakes) log(`Retake dropped: "${r.text}" (${r.range[0].toFixed(1)}-${r.range[1].toFixed(1)} s), said again at ${r.retakeAt.toFixed(1)} s`);
   const editPath = join(dir, "edit.json");
   if (!existsSync(editPath)) {
     const edit: Edit = {
@@ -445,6 +480,7 @@ export async function ingestClip(clip: string, opts: IngestOptions = {}) {
       emojis: [],
       sounds: [],
     };
+    log(placeByFace(edit, await reelFace(root, dir, keeps, log)));
     await Bun.write(editPath, pretty(edit));
   }
 
@@ -456,6 +492,7 @@ export async function ingestClip(clip: string, opts: IngestOptions = {}) {
     codec: info.video.codec_name,
     words: words.length,
     keeps,
+    retakes,
     kept: cutDuration(keeps),
     gain,
     limited: plan.limit,

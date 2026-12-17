@@ -6,6 +6,8 @@
  *   bun scripts/reel.ts import <slug> <clip> [--name n] [--after p3 | --no-place] [--from s] [--to s]
  *   bun scripts/reel.ts build  <slug> [--reset]
  *   bun scripts/reel.ts render <slug>
+ *   bun scripts/reel.ts save   <slug>
+ *   bun scripts/reel.ts layout <slug>
  *   bun scripts/reel.ts list
  *   bun scripts/reel.ts serve  [--port 4310]
  *   bun scripts/reel.ts sounds [--force]
@@ -19,13 +21,18 @@
  *         edited by hand: the cut and anything moved by hand are kept. --reset
  *         rebuilds everything from edit.json (the cut is still kept).
  * render  renders the reel to exports/<slug>.mp4 and checks the file
+ * layout  finds the speaker's face again and lays the reel out around it
+ * save    saves the reel's working copy into its .reelseasy project file
  * serve   runs the local app: reel list, editor and export, on this Mac only
  * sounds  makes the sounds this repository may not hand out itself, from the
  *         originals inside HyperFrames. Runs by itself after "bun install".
  */
 import { relative } from "node:path";
 import { buildPack } from "./lib/pack";
-import { applyReel, importClip, ingestClip, listReels, renderReel, ROOT, type Summary } from "./lib/pipeline";
+import { applyReel, importClip, ingestClip, listReels, placeByFace, reelFace, renderReel, ROOT, type Summary } from "./lib/pipeline";
+import { join } from "node:path";
+import type { Edit } from "./lib/edit";
+import { projectOf, saveProject } from "./lib/document";
 
 export type Args = { command?: string; targets: string[]; options: Record<string, string | true> };
 
@@ -76,6 +83,7 @@ const commands: Record<string, (args: Args) => Promise<void>> = {
     const { width, height } = result.size;
     console.log(`
 Reel:      reels/${result.slug}
+Project:   ${projectOf(ROOT, result.slug).path}
 Source:    ${width}x${height}, ${result.duration.toFixed(2)}s, ${result.codec}${height > width ? "" : "  (not vertical: it is centre-cropped to 9:16)"}
 Working:   ${result.working.width}x${result.working.height}, sound ${result.gain >= 0 ? "+" : ""}${result.gain} dB${result.limited ? ", peaks limited" : ""}
 Words:     ${result.words}
@@ -121,6 +129,17 @@ ${r.transcript}
     console.log(report(await applyReel(slug, { reset: options.reset === true })));
   },
 
+  async layout({ targets }) {
+    const slug = targets[0];
+    if (!slug) throw new Error("usage: reel.ts layout <slug>");
+    const dir = join(ROOT, "reels", slug);
+    const edit = (await Bun.file(join(dir, "edit.json")).json()) as Edit;
+    const keeps = edit.pieces?.filter((p) => !p.file).map((p) => p.src) ?? edit.keeps;
+    console.log(placeByFace(edit, await reelFace(ROOT, dir, keeps, (line) => console.log(line))));
+    await Bun.write(join(dir, "edit.json"), JSON.stringify(edit, null, 2) + "\n");
+    console.log(report(await applyReel(slug)));
+  },
+
   async render({ targets }) {
     const slug = targets[0];
     if (!slug) throw new Error("usage: reel.ts render <slug>");
@@ -131,6 +150,12 @@ ${r.ok ? "Done" : "Rendered, but the file is NOT what Reels and TikTok expect"}:
 ${r.size.width}x${r.size.height}, ${r.codec}${r.audio ? " + " + r.audio : ", NO AUDIO"}, ${r.duration.toFixed(2)}s, ${r.megabytes.toFixed(1)} MB, rendered in ${r.seconds.toFixed(0)}s`);
     if (r.summary.notes.length) console.log(["", "Notes:", ...r.summary.notes.map((note) => `  ${note}`)].join("\n"));
     if (!r.ok) process.exit(1);
+  },
+
+  async save({ targets }) {
+    const slug = targets[0];
+    if (!slug) throw new Error("usage: reel.ts save <slug>");
+    console.log(`Saved reels/${slug} to ${saveProject(ROOT, slug).path}`);
   },
 
   async list() {
@@ -163,7 +188,7 @@ if (import.meta.main) {
   const args = parseArgs(process.argv.slice(2));
   const handler = args.command ? commands[args.command] : undefined;
   if (!handler) {
-    console.error("usage: bun scripts/reel.ts <ingest|import|build|render|list|serve|sounds> …");
+    console.error("usage: bun scripts/reel.ts <ingest|import|build|layout|render|save|list|serve|sounds> …");
     process.exit(2);
   }
   handler(args).catch((error: Error) => {

@@ -2,11 +2,11 @@
 
 A free Mac app that turns a vertical phone clip into a finished reel. Everything runs on your Mac: no account, no upload, no paid service.
 
-![The reel list](docs/reelseasy-list.png)
+![The reel list (an earlier version of the start screen)](docs/reelseasy-list.png)
 
 ![The timeline editor](docs/reelseasy-editor.png)
 
-It cuts pauses, adds word-by-word captions, zooms, emojis, sound effects, transitions, picture effects such as glitch and VHS, and a colour grade. You can bring in other clips, and it levels the sound. The export is a 1080x1920 file you upload to Instagram or TikTok yourself.
+It cuts pauses and repeated takes (when you start a sentence again, only the last take stays), adds word-by-word captions, zooms, emojis, sound effects, transitions, picture effects such as glitch and VHS, and a colour grade. It finds your face and lays the reel out around it: eyes a third of the way down, captions just under the chin, emojis above the head or under the caption. You can bring in other clips, and it levels the sound. The export is a 1080x1920 file you upload to Instagram or TikTok yourself.
 
 You can edit a reel two ways, and they share one project:
 
@@ -61,11 +61,12 @@ The app remembers where this folder is, so run `bash app/build.sh` again if you 
 
 ## Use the app
 
-- **Start a reel:** drop a clip on the Dock icon, or put it in `inbox/` and press "Start a reel". It is transcribed and cut, and the editor opens.
+- **Start a reel:** press "New reel" (File > New Reel…, Cmd+N) and pick a clip, or drop one on the Dock icon. It is transcribed, cut and laid out, and the editor opens.
+- **Project files:** every reel is one `.reelseasy` file, in `~/Movies/ReelsEasy/` unless you save it somewhere else. It holds the whole reel, video included, so you can move, back up or send it. Changes are unsaved until File > Save (Cmd+S); Save As (Cmd+Shift+S) makes a copy under a new name. Leaving a reel with unsaved changes asks Save, Don't Save or Cancel. The start screen shows your recent files; "Open…" (Cmd+O) or a double-click in Finder opens any other.
 - **Edit:** drag pieces to reorder them, drag their edges to trim, split at the playhead, move sounds, change the grade. Captions follow the pieces by themselves.
-- **Add another clip:** put it in `inbox/` and choose a reel under "Add to a reel…". It lands at the end of that reel as a piece of its own.
 - **Effects and transitions:** each effect is a short clip on its own lane. Drag it, trim it or delete it. Transitions show as keyframes on the "Stage" and "Veil" rows.
 - **Export:** go back with "All Reels" and press "Export". The file lands in `exports/`.
+- **Another clip in a reel:** there is no button for this yet. Ask your coding agent, or use `import` (below).
 
 ## Use it with a coding agent
 
@@ -99,12 +100,12 @@ bun scripts/reel.ts build img-1234
 bun scripts/reel.ts render img-1234
 ```
 
-`import` brings a second clip into a reel, `list` shows your reels, `serve` runs the app's pages without the app.
+`import` brings a second clip into a reel, `layout` lays a reel out around the speaker's face again, `save` saves a reel into its project file, `list` shows your reels, `serve` runs the app's pages without the app.
 
 ## Folders
 
 - `inbox/` your raw clips (never in git)
-- `reels/<name>/` one working folder per reel (never in git)
+- `reels/<name>/` the working copy of each reel (never in git); the saved project files are in `~/Movies/ReelsEasy/`
 - `exports/` finished videos (never in git)
 - `sfx/` the sound pack; open `sfx/preview.html` to listen
 - `app/` the Mac app's source
@@ -122,7 +123,7 @@ The pack has 19 sounds. Five are CC0 and are in this repository. The other fourt
 ReelsEasy's own code is under the [Apache License 2.0](LICENSE). The name ReelsEasy and the logo are not covered by that licence; see `NOTICE`.
 
 - The timeline editor and the renderer are [HyperFrames](https://github.com/heygen-com/hyperframes) by HeyGen, Apache-2.0. Inside the app it is shown in ReelsEasy's colours, with HeyGen's own product buttons hidden.
-- Speech recognition is NVIDIA's Parakeet model, run on your Mac.
+- Speech recognition is NVIDIA's Parakeet model, run on your Mac. Faces are found with Apple's Vision framework, also on your Mac.
 - The screenshots above show a frame from "Daniel speaking English" by Wikitongues (Wikimedia Commons), CC BY-SA 4.0. The two screenshot files are under the same licence.
 
 Contributions are welcome: see `CONTRIBUTING.md`.

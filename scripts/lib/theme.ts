@@ -123,3 +123,28 @@ export function studioSkinJs(home = ""): string {
 })();
 `;
 }
+
+/**
+ * Runs inside the editor's video preview (not in exports) and keeps playback smooth in the app's
+ * web view. Both were measured on an M4 Pro on 17 December 2026 with HyperFrames 0.9.38:
+ *
+ * - The player corrects a drift of a few hundredths of a second by setting the speed to 1.03 or 1.1.
+ *   In WebKit every such change freezes the picture for 60 to 180 ms, which adds drift, which brings
+ *   the next correction. Nudges up to a tenth are ignored while a piece plays; real speeds pass.
+ * - Grades and effects are drawn at the screen's pixel ratio: 2160x3840 for a 1080x1920 reel on a
+ *   Retina screen, about 18 ms a frame. At a ratio of 1 they are drawn at the reel's own size.
+ */
+export function previewTuningJs(): string {
+  return `(() => {
+  Object.defineProperty(window, "devicePixelRatio", { get: () => 1, configurable: true });
+  const own = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "playbackRate");
+  Object.defineProperty(HTMLMediaElement.prototype, "playbackRate", {
+    ...own,
+    set(rate) {
+      if (!this.paused && Math.abs(rate / own.get.call(this) - 1) < 0.11) return;
+      own.set.call(this, rate);
+    },
+  });
+})();
+`;
+}
