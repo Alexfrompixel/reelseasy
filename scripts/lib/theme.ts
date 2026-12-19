@@ -38,6 +38,20 @@ export function tokensCss(): string {
   return `:root { color-scheme: dark; ${vars} }`;
 }
 
+/** Buttons and menus, the same on every screen of ours. */
+export function controlsCss(): string {
+  return `button, select { font: inherit; font-weight: 600; height: 34px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--line-strong); background: rgba(255, 255, 255, 0.05);
+    color: var(--ink); cursor: pointer; transition: background 0.15s ease, border-color 0.15s ease, transform 0.08s ease; }
+  button:hover, select:hover { background: rgba(255, 255, 255, 0.1); }
+  button:active { transform: scale(0.97); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  button.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+  button.quiet { border-color: transparent; background: transparent; color: var(--muted); padding: 0 8px; }
+  button.quiet:hover { color: var(--ink); background: rgba(255, 255, 255, 0.06); }
+  button:focus-visible, select:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button:disabled, select:disabled { opacity: 0.5; cursor: default; }`;
+}
+
 /** Our colours on Studio's base variables. */
 const STUDIO_VARS: Record<string, string> = {
   "--color-bg-0": TOKENS.bg,
@@ -56,6 +70,19 @@ const STUDIO_VARS: Record<string, string> = {
   "--timeline-gutter-bg": "#0c111c",
 };
 
+/**
+ * Timeline rows that are not clips: the camera (zooms), the stage and the veil
+ * (transitions). They are hidden in place. The editor works out the row under
+ * the mouse from fixed row heights, so closing the gap would misplace drags.
+ */
+const HELPER_ROWS = ["stage", "cam", "veil"]
+  .flatMap((id) => [`[data-el-id="index.html#${id}"]`, `[role="rowheader"] [title="${id[0]!.toUpperCase()}${id.slice(1)}"]`])
+  .map((inside) => `[data-timeline-row]:has(${inside})`)
+  .join(", ");
+
+/** The tabs on the left of Studio: files and code, for people who build videos in code. */
+const CLOSED_PANELS = ["Compositions", "Assets", "Code", "Catalog"];
+
 export function studioSkinCss(): string {
   const vars = Object.entries(STUDIO_VARS)
     .map(([name, value]) => `${name}: ${value} !important;`)
@@ -63,6 +90,8 @@ export function studioSkinCss(): string {
   return `html[data-theme], html { color-scheme: dark !important; ${vars} }
 html, body { background: ${TOKENS.bg} !important; }
 [data-reelseasy-hidden] { display: none !important; }
+${HELPER_ROWS} { visibility: hidden !important; }
+[data-reelseasy-tidying] [role="menu"] { opacity: 0 !important; }
 ::selection { background: color-mix(in oklab, ${TOKENS.accent} 45%, transparent); }
 *::-webkit-scrollbar { width: 10px; height: 10px; }
 *::-webkit-scrollbar-thumb { background: ${TOKENS.lineStrong}; border-radius: 10px; border: 2px solid transparent; background-clip: content-box; }
@@ -85,8 +114,33 @@ const HIDDEN_TEXT = "Describe a change to the agent";
  * Studio's maker had its logo, and keeps both that way as the page redraws.
  * `home` is our own local server, which serves the mark.
  */
-export function studioSkinJs(home = ""): string {
+export function studioSkinJs(home = "", notes: Record<string, string> = {}): string {
   return `(() => {
+  // After an upload: say once, in the editor itself, what the first cut took out.
+  const notes = ${JSON.stringify(notes)};
+  function cutNote() {
+    const reel = /project\\/([^/?]+)/.exec(location.hash);
+    const text = reel && notes[reel[1]];
+    const key = reel && "reelseasy-cut-shown:" + reel[1];
+    if (window.top !== window || !text || localStorage.getItem(key) || !document.body) return;
+    localStorage.setItem(key, "1");
+    const box = document.createElement("div");
+    box.setAttribute("role", "status");
+    box.style.cssText = "position:fixed;left:50%;top:64px;z-index:2147483000;display:flex;align-items:center;gap:12px;max-width:min(560px,calc(100vw - 32px));padding:10px 10px 10px 16px;border-radius:12px;font:500 14px/1.4 -apple-system,BlinkMacSystemFont,sans-serif;color:${TOKENS.ink};background:${TOKENS.raised};border:1px solid ${TOKENS.lineStrong};box-shadow:0 12px 32px rgba(0,0,0,.45);transform:translate(-50%,-8px);opacity:0;transition:opacity .2s ease,transform .2s ease";
+    const words = document.createElement("span");
+    words.textContent = text;
+    const close = document.createElement("button");
+    close.type = "button";
+    close.textContent = "OK";
+    close.style.cssText = "flex:none;height:28px;padding:0 12px;border:0;border-radius:8px;font:600 13px -apple-system,BlinkMacSystemFont,sans-serif;color:${TOKENS.onAccent};background:${TOKENS.accent};cursor:pointer";
+    const hide = () => { box.style.opacity = "0"; setTimeout(() => box.remove(), 250); };
+    close.onclick = hide;
+    box.append(words, close);
+    document.body.append(box);
+    requestAnimationFrame(() => { box.style.opacity = "1"; box.style.transform = "translate(-50%,0)"; });
+    setTimeout(hide, 10000);
+  }
+  if (Object.keys(notes).length) setTimeout(cutNote, 1500);
   const labels = new Set(${JSON.stringify(HIDDEN_BUTTONS)});
   const gone = "data-reelseasy-hidden";
   const tidy = () => {
@@ -117,7 +171,36 @@ export function studioSkinJs(home = ""): string {
       ours.append(mark, ${JSON.stringify(BRAND)});
       logo.before(ours);
     }
+    closePanels();
   };
+  // Studio keeps its layout for each reel. Its own Window menu closes the tabs, once for each reel:
+  // a tab the user opens again from that menu stays open.
+  let tried = false;
+  const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+  async function closePanels() {
+    const reel = /project\\/([^/?]+)/.exec(location.hash);
+    const menu = [...document.querySelectorAll("button")].find((b) => b.textContent.trim() === "Window");
+    if (tried || !reel || !menu || !document.querySelector('[role="tab"][aria-label="Compositions"], [role="tab"][aria-label="Code"]')) return;
+    tried = true;
+    const key = "reelseasy-tabs-closed:" + reel[1];
+    if (localStorage.getItem(key)) return;
+    const items = () => [...document.querySelectorAll('[role="menuitemcheckbox"]')];
+    document.documentElement.setAttribute("data-reelseasy-tidying", "");
+    try {
+      let closed = 0;
+      for (const name of ${JSON.stringify(CLOSED_PANELS)}) {
+        if (!items().length) { menu.click(); await wait(150); }
+        const item = items().find((i) => i.textContent.replace("\u2713", "").trim() === name);
+        if (!item) continue;
+        if (item.getAttribute("aria-checked") === "true") { item.click(); await wait(100); }
+        closed++;
+      }
+      if (closed === ${CLOSED_PANELS.length}) localStorage.setItem(key, "1");
+      if (items().length) { menu.click(); await wait(200); }
+    } finally {
+      document.documentElement.removeAttribute("data-reelseasy-tidying");
+    }
+  }
   tidy();
   new MutationObserver(tidy).observe(document.documentElement, { childList: true, subtree: true });
 })();

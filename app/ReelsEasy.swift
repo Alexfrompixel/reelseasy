@@ -85,7 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
 
-        show(message: "Starting…")
+        show(message: "Starting…", busy: true)
         startServer()
         Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { _ in self.refreshStatus() }
     }
@@ -182,6 +182,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     }
     @objc func reloadPage() { web.reload() }
 
+    /// Help > Welcome to ReelsEasy: the first-launch steps again.
+    @objc func showWelcome() {
+        leaveProject { ok in if ok { self.web.load(URLRequest(url: URL(string: "?welcome", relativeTo: home)!)) } }
+    }
+
     func post(_ path: String, _ body: [String: Any], done: @escaping ([String: Any]?, String?) -> Void) {
         var request = URLRequest(url: home.appendingPathComponent(path))
         request.httpMethod = "POST"
@@ -198,7 +203,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
     func ingest(_ path: String) {
         let name = (path as NSString).lastPathComponent
-        show(message: "Transcribing \(name) and proposing a cut. This takes up to a minute…")
+        show(message: "Making the first cut of \(name)", detail: "Transcribing it, taking out the pauses and adding captions. This takes up to a minute, then the editor opens.", busy: true)
         post("api/ingest", ["file": path]) { result, problem in
             guard let slug = result?["slug"] as? String else {
                 self.show(message: problem ?? "Could not read that clip.")
@@ -272,7 +277,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     }
 
     func openProject(_ path: String) {
-        show(message: "Opening \((path as NSString).lastPathComponent)…")
+        show(message: "Opening \((path as NSString).lastPathComponent)…", busy: true)
         post("api/project/open", ["path": path]) { result, problem in
             if let text = result?["url"] as? String, let url = URL(string: text) {
                 self.web.load(URLRequest(url: url))
@@ -343,11 +348,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         alert.runModal()
     }
 
-    func show(message: String) {
-        let safe = message.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
+    /// A page of our own while something is on its way (`busy`), or to say what went wrong, with a way back.
+    func show(message: String, detail: String = "", busy: Bool = false) {
+        func safe(_ text: String) -> String { text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;") }
+        let below = busy
+            ? "<div class=\"track\"><i></i></div>"
+            : "<a href=\"\(home.absoluteString)\">All reels</a>"
+        // Colours: TOKENS in scripts/lib/theme.ts.
         web.loadHTMLString("""
-        <html><body style="margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:#0a0e17;color:#94a0b8;font:16px -apple-system,sans-serif;text-align:center;padding:40px">
-        <div>\(safe)<div style="margin-top:18px"><a href="\(home.absoluteString)" style="color:#4f8cff">All reels</a></div></div></body></html>
+        <html lang="en"><head><meta charset="utf-8"><style>
+        body { box-sizing: border-box; margin: 0; height: 100vh; display: grid; place-content: center; justify-items: center; padding: 40px; background: #0a0e17; color: #94a0b8; font: 16px/1.5 -apple-system, sans-serif; text-align: center; }
+        h1 { margin: 0 0 8px; max-width: 24em; color: #e8ecf4; font-size: 22px; font-weight: 650; letter-spacing: -0.02em; overflow-wrap: anywhere; text-wrap: balance; }
+        p { margin: 0; max-width: 46ch; }
+        a { margin-top: 18px; color: #8fb6ff; }
+        .track { width: 260px; height: 6px; margin-top: 28px; border-radius: 3px; background: #172033; overflow: hidden; }
+        .track i { display: block; width: 30%; height: 100%; border-radius: 3px; background: #4f8cff; animation: go 1.6s ease-in-out infinite alternate; }
+        @keyframes go { from { transform: translateX(0); } to { transform: translateX(233%); } }
+        @media (prefers-reduced-motion: reduce) { .track i { animation: none; } }
+        </style></head><body role="status"><h1>\(safe(message))</h1><p>\(safe(detail))</p>\(below)</body></html>
         """, baseURL: nil)
     }
 
@@ -507,6 +525,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"),
             item("Close", #selector(NSWindow.performClose(_:)), "w"),
         ])
+        add("Help", [
+            item("Welcome to ReelsEasy", #selector(showWelcome), "", target: self),
+        ])
+        NSApp.helpMenu = main.items.last?.submenu
         NSApp.mainMenu = main
     }
 }

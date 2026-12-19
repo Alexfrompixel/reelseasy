@@ -1,0 +1,482 @@
+/**
+ * The first launch: one card over the start screen (dimmed behind it), in up
+ * to four steps. Welcome, which starts the first-run download (only when there
+ * is one, see downloads.ts); the download itself; "Edit by asking", which
+ * connects Claude Code or Codex; and "All set", which picks the first video.
+ *
+ * Shown by server.ts until it is finished or skipped. Help > Welcome to
+ * ReelsEasy brings it back.
+ */
+import { ASSISTANTS, type AssistantId } from "./assistant";
+import { total, type DownloadView } from "./downloads";
+import { BRAND, controlsCss, TOKENS, tokensCss } from "./theme";
+
+export type Step = { id: "welcome" | "download" | "ai" | "done" };
+
+export function onboardingSteps(downloads?: DownloadView): Step[] {
+  return [{ id: "welcome" }, ...(downloads ? [{ id: "download" } as const] : []), { id: "ai" }, { id: "done" }];
+}
+
+/** 640 MB, 1 GB, 1.2 GB. Also runs in the page, so it must stand on its own. */
+export function size(bytes: number): string {
+  return bytes >= 999.5e6 ? (bytes / 1e9).toFixed(1).replace(/\.0$/, "") + " GB" : Math.round(bytes / 1e6) + " MB";
+}
+
+/** What went wrong with a download, and what to do about it. */
+const PROBLEMS = {
+  offline: "It stopped because this Mac is offline. Check the connection, then try again.",
+  space: "It stopped because the disk is full. Free some space, then try again.",
+  other: "It stopped before it was finished. Try again.",
+};
+
+/**
+ * For any page that shows the download: `post`, `size`, and `watchDownload`,
+ * which calls back with every new state until the download is done or stops.
+ */
+export function downloadJs(): string {
+  return `
+  const size = ${size.toString()};
+  const PROBLEMS = ${JSON.stringify(PROBLEMS)};
+  const sum = (view, part) => view.items.reduce((all, item) => all + item[part], 0);
+  async function post(path, body) {
+    const res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-Reel-Editor": "1" }, body: JSON.stringify(body || {}) });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Something went wrong");
+    return data;
+  }
+  let watching = false;
+  async function watchDownload(show) {
+    if (watching) return;
+    watching = true;
+    let first;
+    for (;;) {
+      const view = await fetch("/api/download").then((r) => r.json(), () => null);
+      if (view && view.items) {
+        const got = sum(view, "received"), all = sum(view, "bytes"), now = Date.now();
+        first = first || { got, now };
+        // The time left is a guess from the speed so far: say nothing until there are a few seconds to go by.
+        const speed = now - first.now > 3000 ? (got - first.got) / (now - first.now) : 0;
+        const minutes = speed > 0 ? Math.ceil((all - got) / speed / 60000) : 0;
+        const left = !minutes ? "" : minutes === 1 ? "about a minute left" : "about " + minutes + " minutes left";
+        show(view, { got, all, percent: Math.floor((got / all) * 100), left, text: size(got) + " of " + size(all) + (left ? ", " + left : "") });
+        if (view.state !== "downloading") break;
+      }
+      await new Promise((r) => setTimeout(r, 500));
+    }
+    watching = false;
+  }
+`;
+}
+
+/** Bars of a made-up waveform: loud in speech, nearly flat in a pause. */
+function wave(count: number, seed: number): string {
+  const bars = Array.from({ length: count }, (_, i) => {
+    const swing = Math.abs(Math.sin((i + seed) * 1.7) * 0.6 + Math.sin((i + seed) * 0.63) * 0.4);
+    const height = 4 + swing * 14;
+    return `<rect x="${i * 4}" y="${(20 - height).toFixed(1)}" width="2" height="${height.toFixed(1)}" rx="1"/>`;
+  }).join("");
+  return `<svg viewBox="0 0 ${count * 4} 20" preserveAspectRatio="none" aria-hidden="true">${bars}</svg>`;
+}
+
+/** Pieces of a cut, as the editor's top row shows them. */
+const pieces = (widths: number[]) =>
+  widths.map((w, i) => `<div class="pc" style="width:${w}px"><span>P${i + 1}</span>${wave(Math.round(w / 4), i * 9)}</div>`).join("");
+
+/** The timeline, drawn (the canvas used a screenshot with a real face in it, which stays out of this public repo). */
+function timeline(close = false): string {
+  const tools = Array.from({ length: 7 }, (_, i) => `<i${i === 4 ? ' class="on"' : ""}></i>`).join("");
+  const ruler = ["00:00", "00:02", "00:04", "00:06"].map((t, i) => `<span style="left:${150 + i * 150}px">${t}</span>`).join("");
+  const caps = Array.from({ length: 12 }, (_, i) => `<i style="left:${i * 40}px"></i>`).join("");
+  return `<div class="shot tl${close ? " close" : ""}"><div class="tl-in">
+      <div class="tl-tab"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h12M2 8h8M2 12h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>Timeline</div>
+      <div class="tl-tools">${tools}</div>
+      <div class="tl-ruler">${ruler}</div>
+      <div class="tl-row"><b>P1 <em>3</em></b><div class="tl-lane">${pieces([150, 218, 240])}</div></div>
+      <div class="tl-row"><b>Captions</b><div class="tl-lane caps"><span>Captions</span>${caps}</div></div>
+      <div class="tl-row"><b>Effects</b><div class="tl-lane"><div class="fx" style="left:230px">VHS</div><div class="fx sound" style="left:380px">whoosh</div></div></div>
+      <div class="tl-head" aria-hidden="true"></div>
+    </div></div>`;
+}
+
+const SEND = `<svg viewBox="0 0 256 256" aria-hidden="true"><path fill="currentColor" d="M208.49,120.49a12,12,0,0,1-17,0L140,69V216a12,12,0,0,1-24,0V69L64.49,120.49a12,12,0,0,1-17-17l72-72a12,12,0,0,1,17,0l72,72A12,12,0,0,1,208.49,120.49Z"/></svg>`;
+
+const chat = `<div class="shot chat">
+      <div class="dots" aria-hidden="true"><i></i><i></i><i></i></div>
+      <div class="talk">
+        <p class="me">In my reel, zoom in on “built” and add a VHS filter</p>
+        <div class="them"><img src="/brand/icon.png" alt=""><div><p>Done. The zoom and the VHS filter are on your timeline.</p><div class="mini">${pieces([90, 130, 150])}<div class="fx" style="left:180px">VHS</div></div></div></div>
+        <div class="ask">Ask for another change<span>${SEND}</span></div>
+      </div>
+    </div>`;
+
+const drop = `<div class="shot drop">
+      <div class="drop-top">${pieces([150, 200, 220])}</div>
+      <div class="zone">
+        <div class="cards" aria-hidden="true"><i></i><i></i><b><svg viewBox="0 0 256 256"><path fill="#fff" d="M240,128a15.74,15.74,0,0,1-7.6,13.51L88.32,229.65a16,16,0,0,1-16.2.3A15.86,15.86,0,0,1,64,216.13V39.87a15.86,15.86,0,0,1,8.12-13.82,16,16,0,0,1,16.2.3L232.4,114.49A15.74,15.74,0,0,1,240,128Z"/></svg></b><u>${SEND}</u></div>
+        <strong>Drop your video here</strong>
+        <span>Upright videos with your face in view work best</span>
+      </div>
+    </div>`;
+
+const section = (id: Step["id"], first: boolean, words: string, picture: string, label: string) =>
+  `<section data-step="${id}"${first ? "" : " hidden"}>
+    <div class="words"><img class="mark" src="/brand/icon.png" alt="${BRAND}">${words}</div>
+    <div class="picture" role="img" aria-label="${label}">${picture}</div>
+  </section>`;
+
+const CHECK = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+
+function welcomeStep(downloads?: DownloadView): string {
+  const download = downloads && downloads.state !== "done";
+  return section(
+    "welcome",
+    true,
+    `<h1 id="h-welcome" tabindex="-1">Welcome to ${BRAND}</h1>
+      <p>${BRAND} cuts the pauses and writes the captions in your videos.${download ? " To do that, it needs a speech model. You only download it once." : ""}</p>
+      <div class="end">
+        ${download ? `<p class="small">${size(total(downloads))}, with the video renderer. After that it works offline.</p>` : ""}
+        <div class="actions">${download ? `<button class="primary" data-download>Download speech model</button>` : `<button class="primary" data-next="ai">Get started</button>`}</div>
+      </div>`,
+    timeline(),
+    "The ReelsEasy timeline, with a video cut into pieces and its captions on the row below.",
+  );
+}
+
+function downloadStep(cancel: boolean): string {
+  return section(
+    "download",
+    false,
+    `<h1 id="h-download" tabindex="-1" data-dl-title>Downloading the speech model</h1>
+      <p data-dl-text>When it’s done, you’re ready to use ${BRAND}.</p>
+      <div class="end">
+        <div data-progress><div class="bar" role="progressbar" aria-label="Speech model download" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i></i></div>
+          <p class="small" data-dl-line></p></div>
+        <p class="ok" role="status" data-complete hidden>${CHECK}Download complete</p>
+        <div class="actions">
+          <button class="primary" data-next="ai" hidden>Next</button>
+          <button class="primary" data-retry hidden>Try again</button>
+          ${cancel ? `<button class="quiet edge" data-cancel>Cancel download</button>` : ""}
+        </div>
+      </div>`,
+    timeline(true),
+    "A close look at the timeline. The video is cut into pieces, with the captions on the row below.",
+  );
+}
+
+const CHAT_LABEL = "A chat. Someone asks: in my reel, zoom in on built and add a VHS filter. ReelsEasy answers that both are on the timeline.";
+
+function aiStep(tools: Record<AssistantId, boolean>): string {
+  const ids = Object.keys(ASSISTANTS) as AssistantId[];
+  const text = `<h1 id="h-ai" tabindex="-1">Edit by asking</h1>`;
+  if (!ids.some((id) => tools[id]))
+    return section(
+      "ai",
+      false,
+      `${text}
+      <p>Type what you want to change in Claude Code or Codex, and it edits your reel. You can add one now or later.</p>
+      <div class="tools">${ids.map((id) => `<button class="tool" data-get="${id}"><strong>${ASSISTANTS[id].name}</strong><span class="link">Get ${ASSISTANTS[id].name}</span></button>`).join("")}</div>
+      <p class="small" role="status" data-ai-line></p>
+      <div class="end"><div class="actions">
+        <button class="primary" data-none>Continue without AI</button>
+        <button class="quiet" data-recheck>Check again</button>
+      </div></div>`,
+      chat,
+      CHAT_LABEL,
+    );
+  const chosen = tools.claude ? "claude" : "codex";
+  return section(
+    "ai",
+    false,
+    `${text}
+      <p>Type what you want to change in Claude Code or Codex, and it edits your reel. This step is optional.</p>
+      <div class="tools">${ids.map((id) => `<button class="tool" data-tool="${id}" aria-pressed="${id === chosen}"><strong>${ASSISTANTS[id].name}</strong><span>${tools[id] ? "On this Mac" : "Not installed"}</span></button>`).join("")}</div>
+      <p class="small" role="status" data-ai-line></p>
+      <div class="end"><div class="actions">
+        <button class="primary" data-connect>Connect</button>
+        <button class="quiet" data-recheck hidden>Check again</button>
+        <button class="quiet" data-none>Not now</button>
+      </div></div>`,
+    chat,
+    CHAT_LABEL,
+  );
+}
+
+const doneStep = section(
+  "done",
+  false,
+  `<h1 id="h-done" tabindex="-1">All set. Try it out</h1>
+      <p>Pick a video where you talk to the camera. It’s cut and captioned in up to a minute.</p>
+      <div class="end">
+        <p class="ok" data-connected hidden>${CHECK}<span></span></p>
+        <div class="actions">
+          <button class="primary" data-pick>Choose a video</button>
+          <button class="quiet" data-skip>Skip for now</button>
+        </div>
+        <p class="small" role="status" data-pick-line></p>
+      </div>`,
+  drop,
+  "A drop area that says Drop your video here, with a video being added.",
+);
+
+export function onboardingHtml(view: { tools: Record<AssistantId, boolean>; downloads?: DownloadView; cancel?: boolean }): string {
+  const { tools, downloads, cancel = false } = view;
+  const steps = onboardingSteps(downloads);
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${BRAND}</title>
+<link rel="icon" href="/brand/icon.png">
+<style>
+  ${tokensCss()}
+  ${controlsCss()}
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  ::selection { background: color-mix(in oklab, var(--accent) 45%, transparent); }
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 -apple-system, "SF Pro Text", system-ui, sans-serif; -webkit-font-smoothing: antialiased; overflow: hidden; }
+
+  /* The start screen, dimmed behind the card. */
+  .behind { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; pointer-events: none; }
+  .scrim { position: fixed; inset: 0; background: rgba(5, 7, 12, 0.66); }
+  .stage { position: fixed; inset: 0; display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; padding: 24px; overflow: auto; }
+
+  .card { width: 100%; max-width: 920px; border-radius: 20px; background: #111827; box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6); overflow: hidden; }
+  section { display: grid; grid-template-columns: 440px 480px; height: 540px; }
+  .words { display: flex; flex-direction: column; padding: 40px 44px; min-width: 0; }
+  .mark { display: block; width: 44px; height: 44px; margin-bottom: 28px; }
+  h1 { margin: 0; font-size: 44px; line-height: 1.04; font-weight: 700; letter-spacing: -0.035em; text-wrap: balance; outline: none; }
+  .words > p { margin: 18px 0 0; font-size: 16px; line-height: 1.5; color: #b4bed1; text-wrap: pretty; }
+  .end { margin-top: auto; padding-top: 20px; }
+  .small { margin: 10px 0 0; font-size: 13px; line-height: 1.5; color: #a7b2c7; text-wrap: pretty; font-variant-numeric: tabular-nums; }
+  .small:empty { display: none; }
+  .end > .small:first-child { margin: 0 0 14px; }
+  .error { color: var(--danger); }
+  .actions { display: flex; align-items: center; gap: 4px; min-height: 44px; flex-wrap: wrap; }
+  .actions button { height: 44px; font-size: 15px; white-space: nowrap; }
+  .actions .primary { padding: 0 18px; }
+  .actions .quiet { padding: 0 12px; color: #94a0b8; }
+  .actions .quiet.edge:first-child, .actions [hidden] + .quiet.edge { margin-left: -12px; }
+  .ok { display: flex; align-items: center; gap: 8px; margin: 0 0 20px; font-size: 15px; line-height: 20px; font-weight: 600; color: #8fe6b8; }
+  .ok svg { width: 18px; height: 18px; flex: none; }
+
+  .bar { height: 8px; border-radius: 4px; background: #26324c; overflow: hidden; }
+  .bar i { display: block; height: 100%; width: 100%; background: var(--accent); transform: scaleX(var(--done, 0)); transform-origin: left; transition: transform 0.5s linear; }
+  [data-progress] { margin-bottom: 16px; }
+
+  .tools { display: flex; flex-direction: column; gap: 8px; margin-top: 20px; }
+  button.tool { width: 100%; height: 52px; padding: 0 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px; border-radius: 10px; border: 1.5px solid #2f384c; background: #161e2f; text-align: left; }
+  button.tool:hover { background: #1b2438; }
+  button.tool[aria-pressed="true"] { border-color: #5b8ef7; background: #1d2d50; }
+  .tool strong { font-size: 15px; font-weight: 600; }
+  .tool span { font-size: 13px; font-weight: 400; color: #a7b2c7; }
+  .tool span.link { font-weight: 600; color: #8fb6ff; }
+
+  /* The pictures: the logo's colours, and a look at the app. */
+  .picture { position: relative; overflow: hidden; background: linear-gradient(150deg, ${TOKENS.brandFrom}, ${TOKENS.brandTo}); }
+  .shot { position: absolute; left: 32px; top: 78px; width: 595px; height: 384px; border-radius: 14px; overflow: hidden; background: #0d131f; color: var(--ink); box-shadow: 0 24px 60px rgba(60, 0, 30, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.14); font-size: 13px; }
+  .tl-in { position: relative; height: 100%; transform-origin: 0 200px; }
+  .tl.close .tl-in { transform: scale(1.45); }
+  .tl-tab { display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 16px; font-size: 15px; font-weight: 600; border-bottom: 1px solid var(--line); }
+  .tl-tab svg { width: 16px; height: 16px; color: var(--muted); }
+  .tl-tools { display: flex; gap: 10px; height: 44px; align-items: center; padding: 0 16px; border-bottom: 1px solid var(--line); }
+  .tl-tools i { width: 22px; height: 22px; border-radius: 6px; background: #1f2940; }
+  .tl-tools i.on { background: #2b3f6b; }
+  .tl-ruler { position: relative; height: 30px; border-bottom: 1px solid var(--line); color: #a7b2c7; font: 600 12px ui-monospace, "SF Mono", monospace; }
+  .tl-ruler span { position: absolute; top: 8px; }
+  .tl-row { display: flex; height: 76px; border-bottom: 1px solid var(--line); }
+  .tl-row > b { flex: none; width: 130px; padding: 0 16px; display: flex; align-items: center; gap: 6px; font-size: 15px; font-weight: 600; background: #0c111c; }
+  .tl-row em { font-style: normal; font-size: 11px; padding: 1px 6px; border-radius: 9px; background: #1f2940; color: var(--muted); }
+  .tl-lane { position: relative; flex: 1; display: flex; gap: 3px; align-items: center; padding: 0 0 0 18px; }
+  .pc { flex: none; height: 54px; display: flex; flex-direction: column; justify-content: space-between; padding: 5px 8px 6px; border-radius: 7px; background: color-mix(in oklab, var(--accent) 26%, #101624); overflow: hidden; }
+  .pc span { font-size: 12px; font-weight: 700; }
+  .pc svg { width: 100%; height: 20px; fill: ${TOKENS.accentHover}; }
+  .caps > span { position: absolute; left: 18px; top: 8px; font-weight: 700; font-size: 13px; }
+  .caps i { position: absolute; top: 32px; margin-left: 18px; width: 34px; height: 32px; border-radius: 5px; background: #3a4a75; }
+  .fx { position: absolute; top: 22px; height: 32px; padding: 0 12px; display: flex; align-items: center; border-radius: 7px; background: #5a3a8c; font-weight: 700; font-size: 12px; }
+  .fx.sound { background: #2e5b55; }
+  .tl-head { position: absolute; left: 330px; top: 88px; bottom: 0; width: 2px; background: ${TOKENS.accentHover}; }
+  .tl-head::before { content: ""; position: absolute; left: -6px; top: -2px; width: 10px; height: 10px; border: 2px solid ${TOKENS.accentHover}; background: #0d131f; transform: rotate(45deg); }
+
+  .chat { background: #fbfbfc; color: #1a1d24; box-shadow: 0 24px 60px rgba(60, 0, 30, 0.42); }
+  .dots { position: absolute; left: 16px; top: 14px; display: flex; gap: 7px; }
+  .dots i { width: 10px; height: 10px; border-radius: 50%; background: #d5d8de; }
+  .talk { position: absolute; left: 24px; top: 42px; width: 400px; bottom: 20px; display: flex; flex-direction: column; }
+  .talk p { margin: 0; font-size: 17px; line-height: 25px; }
+  .me { align-self: flex-end; max-width: 320px; padding: 12px 18px; border-radius: 20px; background: #eeeff2; text-wrap: balance; }
+  .them { display: flex; gap: 12px; margin-top: 18px; }
+  .them img { width: 36px; height: 36px; flex: none; }
+  .them > div { flex: 1; min-width: 0; padding-top: 5px; }
+  .mini { position: relative; display: flex; gap: 3px; height: 92px; margin-top: 14px; padding: 10px; border-radius: 10px; overflow: hidden; background: #0d131f; color: var(--ink); align-items: flex-end; }
+  .mini .fx { top: 10px; height: 24px; }
+  .ask { margin-top: auto; height: 52px; padding: 0 8px 0 18px; display: flex; align-items: center; justify-content: space-between; border-radius: 26px; border: 1.5px solid #d9dce3; background: #fff; color: #656b78; font-size: 16px; }
+  .ask span { width: 36px; height: 36px; border-radius: 50%; background: #1a1d24; color: #fff; display: grid; place-items: center; }
+  .ask svg { width: 18px; height: 18px; }
+
+  .drop-top { display: flex; gap: 3px; height: 77px; padding: 10px 14px; background: #0c111c; border-bottom: 1px solid var(--line); }
+  .drop-top .pc { height: 56px; }
+  .zone { position: absolute; left: 14px; top: 90px; width: 420px; height: 280px; border: 2.5px dashed ${TOKENS.accentHover}; border-radius: 10px; background: #111c33; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; padding-bottom: 22px; text-align: center; }
+  .zone strong { font-size: 30px; line-height: 36px; font-weight: 700; letter-spacing: -0.03em; }
+  .zone > span { margin-top: 4px; font-size: 16px; line-height: 24px; color: #b9c2d4; }
+  .cards { position: absolute; left: 108px; top: 18px; width: 200px; height: 160px; }
+  .cards i { position: absolute; top: 14px; width: 92px; height: 128px; border-radius: 16px; background: #7a2f5c; left: 22px; transform: rotate(-14deg); }
+  .cards i + i { left: 86px; background: #a13a5f; transform: rotate(14deg); }
+  .cards b { position: absolute; left: 50px; top: 2px; width: 100px; height: 140px; border-radius: 18px; background: linear-gradient(150deg, ${TOKENS.brandFrom}, ${TOKENS.brandTo}); box-shadow: 0 14px 30px rgba(0, 0, 0, 0.45); display: grid; place-items: center; }
+  .cards b svg { width: 48px; height: 48px; }
+  .cards u { position: absolute; left: 76px; top: 110px; width: 48px; height: 48px; border-radius: 50%; border: 4px solid #111c33; background: #fff; color: #1c0714; display: grid; place-items: center; }
+  .cards u svg { width: 22px; height: 22px; }
+
+  @media (max-width: 960px) {
+    .card { max-width: 560px; }
+    section { grid-template-columns: minmax(0, 1fr); height: auto; min-height: 480px; }
+    .picture { display: none; }
+  }
+  @media (max-width: 560px) {
+    .stage { padding: 12px; }
+    .words { padding: 28px 24px; }
+    h1 { font-size: 34px; }
+  }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+</head>
+<body>
+<iframe class="behind" src="/?start" title="" aria-hidden="true" inert tabindex="-1"></iframe>
+<div class="scrim" aria-hidden="true"></div>
+<div class="stage">
+  <div class="card" role="dialog" aria-modal="true" aria-labelledby="h-welcome">
+    ${welcomeStep(downloads)}
+    ${downloads ? downloadStep(cancel) : ""}
+    ${aiStep(tools)}
+    ${doneStep}
+  </div>
+</div>
+<script>
+  ${downloadJs()}
+  const $ = (q, from) => (from || document).querySelector(q);
+  const all = (q, from) => [...(from || document).querySelectorAll(q)];
+  const steps = ${JSON.stringify(steps.map((s) => s.id))};
+  const tools = ${JSON.stringify(tools)};
+  const names = ${JSON.stringify(Object.fromEntries(Object.entries(ASSISTANTS).map(([id, a]) => [id, a.name])))};
+  let at = "welcome";
+
+  function go(id, focus) {
+    at = id;
+    all("section").forEach((s) => (s.hidden = s.dataset.step !== id));
+    $(".card").setAttribute("aria-labelledby", "h-" + id);
+    history.replaceState(null, "", "#" + id);
+    if (focus) $("#h-" + id).focus();
+  }
+
+  // The download: its step follows it, and goes back to the welcome when it is cancelled.
+  function showDownload(view, sum) {
+    const busy = view.state === "downloading", done = view.state === "done", failed = view.state === "failed";
+    if (view.state === "idle") { if (at === "download") go("welcome", true); return; }
+    $("[data-dl-title]").textContent = done ? "Ready to cut and caption" : failed ? "The download stopped" : "Downloading the speech model";
+    $("[data-dl-text]").textContent = done ? "Your videos stay on this Mac. ${BRAND} never uploads them."
+      : failed ? PROBLEMS[view.problem] || PROBLEMS.other : "When it’s done, you’re ready to use ${BRAND}.";
+    $("[data-dl-text]").classList.toggle("error", failed);
+    $("[data-progress]").hidden = done;
+    $(".bar").setAttribute("aria-valuenow", String(sum.percent));
+    $(".bar i").style.setProperty("--done", sum.got / sum.all);
+    $("[data-dl-line]").textContent = busy ? sum.percent + "%" + (sum.left ? ", " + sum.left : "") : failed ? sum.percent + "% downloaded" : "";
+    $("[data-complete]").hidden = !done;
+    $('[data-step="download"] [data-next]').hidden = !done;
+    $("[data-retry]").hidden = !failed;
+    if ($("[data-cancel]")) $("[data-cancel]").hidden = !busy;
+    if (done && at === "download" && document.activeElement && document.activeElement.hasAttribute("data-cancel")) $('[data-step="download"] [data-next]').focus();
+  }
+  async function download() {
+    go("download", true);
+    await post("/api/download").catch(() => {});
+    watchDownload(showDownload);
+  }
+
+  // Edit by asking: Connect remembers the choice and, for Claude Code, makes sure it is signed in.
+  let pick = (all("[data-tool]").find((b) => b.getAttribute("aria-pressed") === "true") || {}).dataset;
+  pick = pick && pick.tool;
+  const line = (text, error) => { const l = $("[data-ai-line]"); l.textContent = text; l.classList.toggle("error", Boolean(error)); };
+  function choose(id) {
+    pick = id;
+    all("[data-tool]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.tool === id)));
+    $("[data-connect]").textContent = tools[id] ? "Connect" : "Get " + names[id];
+    $("[data-recheck]").hidden = true;
+    line("");
+  }
+  function finish(said) {
+    const ok = $("[data-connected]");
+    ok.hidden = !said;
+    $("span", ok).textContent = said || "";
+    go("done", true);
+  }
+  let waiting;
+  function waitForSignIn() {
+    clearInterval(waiting);
+    const until = Date.now() + 10 * 60 * 1000;
+    waiting = setInterval(async () => {
+      if (Date.now() > until || at !== "ai" || pick !== "claude") return clearInterval(waiting);
+      const c = await fetch("/api/claude").then((r) => r.json(), () => ({}));
+      if (c.signedIn) { clearInterval(waiting); finish("Claude Code connected"); }
+    }, 2000);
+  }
+  async function getTool(id) {
+    await post("/api/assistant", { choice: id, open: true }).catch(() => {});
+    line(names[id] + "’s page is open in your browser. Once it’s installed, press Check again.");
+    $("[data-recheck]").hidden = false;
+  }
+  async function connect(button) {
+    if (!tools[pick]) return getTool(pick);
+    button.disabled = true;
+    try {
+      await post("/api/assistant", { choice: pick, open: false });
+      if (pick !== "claude") return finish(names[pick] + " connected");
+      const c = await fetch("/api/claude").then((r) => r.json());
+      // The Claude app signs in by itself; only Claude Code's command can say whether it is.
+      if (c.via === "app") return finish("Claude is ready");
+      if (c.signedIn) return finish("Claude Code connected");
+      if (c.signedIn === null) return finish("Claude Code is ready");
+      await post("/api/claude/login");
+      line("Sign in to Claude in your browser. This screen moves on by itself once you’re signed in.");
+      button.textContent = "Open the sign-in again";
+      waitForSignIn();
+    } catch (problem) {
+      line(problem.message, true);
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  async function leave() { await post("/api/welcome").catch(() => {}); location.href = "/"; }
+
+  document.addEventListener("click", async (event) => {
+    const b = event.target.closest("button");
+    if (!b) return;
+    const d = b.dataset;
+    if (d.next) go(d.next, true);
+    if ("download" in d || "retry" in d) download();
+    if ("cancel" in d) { await post("/api/download/cancel").catch(() => {}); go("welcome", true); }
+    if (d.tool) choose(d.tool);
+    if (d.get) getTool(d.get);
+    if ("connect" in d) connect(b);
+    if ("recheck" in d) { location.hash = "ai"; location.reload(); }
+    if ("none" in d) { await post("/api/assistant", { choice: "none" }).catch(() => {}); finish(""); }
+    if ("skip" in d) leave();
+    if ("pick" in d) {
+      const app = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.reelseasy;
+      if (!app) { $("[data-pick-line]").textContent = "Choosing a video works in the ${BRAND} app window."; return; }
+      await post("/api/welcome");
+      app.postMessage("new");
+    }
+  });
+
+  // A reload (or the app's Reload button) stays on the same step; a running download shows its own.
+  const hash = location.hash.slice(1);
+  go(steps.includes(hash) && hash !== "download" ? hash : "welcome");
+  if (steps.includes("download")) fetch("/api/download").then((r) => r.json()).then((view) => {
+    if (view.state === "downloading" || (hash === "download" && view.state !== "idle")) { go("download"); watchDownload(showDownload); }
+  }, () => {});
+</script>
+</body>
+</html>
+`;
+}

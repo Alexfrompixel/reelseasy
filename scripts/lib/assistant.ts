@@ -11,14 +11,14 @@ import { join } from "node:path";
 export type AssistantId = "claude" | "codex";
 
 export const ASSISTANTS: Record<AssistantId, { name: string; label: string; command: string; install: string }> = {
-  claude: { name: "Claude Code", label: "Claude", command: "claude", install: "https://claude.com/claude-code" },
+  claude: { name: "Claude Code", label: "Claude", command: "claude", install: "https://claude.com/download" },
   codex: { name: "Codex", label: "ChatGPT (Codex)", command: "codex", install: "https://openai.com/codex/" },
 };
 
 export const isAssistant = (value: unknown): value is AssistantId => value === "claude" || value === "codex";
 
-/** `asked` is set once the user has answered the first-launch question, whatever the answer. */
-export type Settings = { asked?: boolean; assistant?: AssistantId | "none" };
+/** `asked` is set once the user has answered the first-launch question, whatever the answer; `welcomed` once the first-launch steps are finished or skipped. */
+export type Settings = { welcomed?: boolean; asked?: boolean; assistant?: AssistantId | "none" };
 
 const settingsFile = (root: string) => join(root, ".reelseasy.json");
 
@@ -43,6 +43,21 @@ export function findTool(
   const home = env.HOME ?? "";
   const folders = [...(env.PATH ?? "").split(":"), `${home}/.local/bin`, `${home}/.claude/local`, "/opt/homebrew/bin", "/usr/local/bin"];
   return folders.filter(Boolean).map((folder) => join(folder, command)).find(there);
+}
+
+/** The Claude app for the Mac, which has Claude Code in it, or undefined. */
+export function findClaudeApp(env: { HOME?: string } = { HOME: process.env.HOME }, there: (path: string) => boolean = existsSync): string | undefined {
+  return ["/Applications/Claude.app", `${env.HOME ?? ""}/Applications/Claude.app`].find(there);
+}
+
+/**
+ * A link that opens Claude Code in the Claude app, on the reel folder, with the start of a request
+ * typed in. The app asks the user to confirm the folder, and nothing is sent until they press Return.
+ * https://support.claude.com/en/articles/14729294-open-claude-desktop-with-a-link
+ */
+export function claudeAppLink(root: string, reel?: string): string {
+  const start = reel ? `In my reel ${reel}, ` : "Edit the new clip in my inbox into a reel.";
+  return `claude://code/new?folder=${encodeURIComponent(root)}&q=${encodeURIComponent(start)}`;
 }
 
 const quoted = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
@@ -77,4 +92,49 @@ export function prepareLauncher(root: string, id: AssistantId): string {
   writeFileSync(path, launcherScript(root, id));
   chmodSync(path, 0o755);
   return path;
+}
+
+/** Whether Claude Code is signed in, and a way to start its sign-in. Only yes or no is read, never who. */
+export interface ClaudeAccount {
+  /** true or false, or null when Claude Code's answer could not be read. */
+  status(): Promise<{ signedIn: boolean | null }>;
+  /** Starts Claude Code's own sign-in, which opens Claude's page in the browser. */
+  login(): void;
+}
+
+const runText = async (command: string[]) => {
+  const proc = Bun.spawn(command, { stdout: "pipe", stderr: "ignore", stdin: "ignore" });
+  const text = await new Response(proc.stdout).text();
+  await proc.exited;
+  return text;
+};
+
+export function claudeAccount(
+  cli: string,
+  io: { run: (command: string[]) => Promise<string>; start: (command: string[]) => void } = {
+    run: runText,
+    start: (command) => void Bun.spawn(command, { stdout: "ignore", stderr: "ignore", stdin: "ignore" }),
+  },
+): ClaudeAccount {
+  return {
+    async status() {
+      try {
+        const answer = JSON.parse(await io.run([cli, "auth", "status", "--json"])) as { loggedIn?: unknown };
+        return { signedIn: typeof answer.loggedIn === "boolean" ? answer.loggedIn : null };
+      } catch {
+        return { signedIn: null };
+      }
+    },
+    login: () => io.start([cli, "auth", "login", "--claudeai"]),
+  };
+}
+
+/** For trying the sign-in without signing out: signed out until sign-in starts, signed in `after` ms later. */
+export function pretendAccount(opts: { after?: number; clock?: () => number } = {}): ClaudeAccount {
+  const clock = opts.clock ?? Date.now;
+  let started: number | undefined;
+  return {
+    status: async () => ({ signedIn: started !== undefined && clock() - started >= (opts.after ?? 4000) }),
+    login: () => void (started ??= clock()),
+  };
 }

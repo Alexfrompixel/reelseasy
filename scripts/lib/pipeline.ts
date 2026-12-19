@@ -14,6 +14,7 @@ import {
   resolveEdit,
   snapKeeps,
   dropRetakes,
+  firstCut,
   speechKeeps,
   timelineEnd,
   workRoom,
@@ -671,7 +672,36 @@ export async function renderReel(slug: string, opts: { root?: string } = {}) {
   };
 }
 
-export type ReelInfo = { slug: string; built: boolean; rendered: boolean; modified: number; seconds?: number; pieces?: number };
+export type ReelInfo = {
+  slug: string;
+  built: boolean;
+  rendered: boolean;
+  modified: number;
+  seconds?: number;
+  pieces?: number;
+  /** What the first cut took out: pauses, phrases said again, and seconds saved. */
+  pauses?: number;
+  retakes?: number;
+  saved?: number;
+};
+
+/** Lengths of working copies, by file and time, so the start screen's checks do not run ffprobe each time. */
+const lengths = new Map<string, number>();
+
+/** What the first cut of a reel took out, from the pauses and words saved when the clip came in. */
+export async function firstCutFacts(dir: string): Promise<Pick<ReelInfo, "pauses" | "retakes" | "saved">> {
+  try {
+    const source = join(dir, "assets", "source.mp4");
+    const key = `${source}\0${statSync(source).mtimeMs}`;
+    if (!lengths.has(key)) lengths.set(key, (await probe(source)).duration);
+    const silences = JSON.parse(readFileSync(join(dir, "work", "silences.json"), "utf8")) as Range[];
+    const words = JSON.parse(readFileSync(join(dir, "work", "words.json"), "utf8")) as Word[];
+    const cut = firstCut(silences, words, lengths.get(key)!, FPS);
+    return { pauses: cut.pauses, retakes: cut.retakes, saved: cut.seconds };
+  } catch {
+    return {};
+  }
+}
 
 /** How long a reel is and how many pieces it has, from the cut saved in its edit.json. */
 function cutFacts(file: string): { seconds?: number; pieces?: number } {
@@ -688,14 +718,17 @@ function cutFacts(file: string): { seconds?: number; pieces?: number } {
 export async function listReels(root = ROOT): Promise<ReelInfo[]> {
   const base = join(root, "reels");
   if (!existsSync(base)) return [];
-  return readdirSync(base)
-    .filter((slug) => existsSync(join(base, slug, "edit.json")))
-    .map((slug) => ({
-      slug,
-      built: existsSync(join(base, slug, "index.html")),
-      rendered: existsSync(join(root, "exports", `${slug}.mp4`)),
-      modified: statSync(join(base, slug, "edit.json")).mtimeMs,
-      ...cutFacts(join(base, slug, "edit.json")),
-    }))
-    .sort((a, b) => b.modified - a.modified);
+  const reels = readdirSync(base).filter((slug) => existsSync(join(base, slug, "edit.json")));
+  return (
+    await Promise.all(
+      reels.map(async (slug) => ({
+        slug,
+        built: existsSync(join(base, slug, "index.html")),
+        rendered: existsSync(join(root, "exports", `${slug}.mp4`)),
+        modified: statSync(join(base, slug, "edit.json")).mtimeMs,
+        ...cutFacts(join(base, slug, "edit.json")),
+        ...(await firstCutFacts(join(base, slug))),
+      })),
+    )
+  ).sort((a, b) => b.modified - a.modified);
 }

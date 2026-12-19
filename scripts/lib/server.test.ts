@@ -1,8 +1,9 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createApp, isSlug, launcherHtml } from "./server";
+import { pretendDownloads } from "./downloads";
+import { createApp, firstCutNote, isSlug, launcherHtml } from "./server";
 
 describe("isSlug", () => {
   test("accepts reel folder names and nothing that could leave the reels folder", () => {
@@ -64,8 +65,34 @@ describe("launcherHtml", () => {
     expect(launcherHtml([])).not.toContain("data-setup");
   });
 
+  test("the note in the editor after an upload says the same in a sentence", () => {
+    expect(firstCutNote({ pauses: 3, retakes: 1, saved: 5.06 })).toBe("First cut done: 3 pauses and 1 retake taken out, 5.1 s shorter.");
+    expect(firstCutNote({ pauses: 1, retakes: 0, saved: 1.9 })).toBe("First cut done: 1 pause taken out, 1.9 s shorter.");
+    expect(firstCutNote({ pauses: 0, retakes: 0, saved: 0 })).toBe("First cut done: no long pauses to take out.");
+    expect(firstCutNote({})).toBeUndefined();
+  });
+
+  test("each reel says what its first cut took out", () => {
+    const reel = { slug: "a", name: "a", path: "/p/a.reelseasy", built: true, rendered: false, modified: 1, seconds: 20, pieces: 4 };
+    expect(launcherHtml([{ ...reel, pauses: 4, retakes: 0, saved: 3.24 }])).toContain("4 pauses cut (3.2 s)");
+    expect(launcherHtml([{ ...reel, pauses: 1, retakes: 1, saved: 2 }])).toContain("1 pause and 1 retake cut (2.0 s)");
+    expect(launcherHtml([{ ...reel, pauses: 0, retakes: 0, saved: 0 }])).toContain("No long pauses to cut");
+    expect(launcherHtml([reel])).not.toContain(" cut (");
+  });
+
   test("says what to do when there is nothing yet", () => {
     expect(launcherHtml([])).toContain("New reel");
+    expect(launcherHtml([])).toContain('class="empty');
+  });
+
+  test("shows an unfinished download, and nothing about it once it is done", () => {
+    let now = 0;
+    const d = pretendDownloads({ seconds: 1, now: () => now });
+    expect(launcherHtml([], undefined, d.view())).toContain("data-download");
+    d.start();
+    now = 2000;
+    expect(launcherHtml([], undefined, d.view())).not.toContain("data-download");
+    expect(launcherHtml([])).not.toContain("data-download");
   });
 });
 
@@ -84,7 +111,7 @@ describe("the app's requests", () => {
     await Bun.write(join(root, "inbox", "IMG_1.MOV"), "x");
     await Bun.write(join(root, "inbox", "notes.txt"), "x");
     await Bun.write(join(root, "reels", "demo", "edit.json"), "{}");
-    app = createApp({ root, projects: join(root, "Movies"), launch: (path) => launched.push(path), findTool: (command) => (command === "claude" ? "/fake/bin/claude" : undefined) });
+    app = createApp({ root, projects: join(root, "Movies"), launch: (path) => launched.push(path), findTool: (command) => (command === "claude" ? "/fake/bin/claude" : undefined), findClaudeApp: () => undefined });
   });
   afterAll(() => {
     app.close();
@@ -199,5 +226,161 @@ describe("the app's requests", () => {
 
   test("unknown paths are 404", async () => {
     expect((await call("/nope")).status).toBe(404);
+  });
+});
+
+describe("the first launch", () => {
+  let root: string;
+  let now = 0;
+  const launched: string[] = [];
+  let app: ReturnType<typeof createApp>;
+  const call = (path: string, init?: RequestInit) => app.handle(new Request(`http://127.0.0.1:4310${path}`, init));
+  const post = (path: string, body: unknown = {}, headers: Record<string, string> = { "X-Reel-Editor": "1" }) =>
+    call(path, { method: "POST", body: JSON.stringify(body), headers });
+  const page = async (path = "/") => (await call(path)).text();
+  const start = (extra = {}) => createApp({ root, projects: join(root, "Movies"), launch: (path) => launched.push(path), findTool: () => undefined, findClaudeApp: () => undefined, ...extra });
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), "reel-first-"));
+    mkdirSync(join(root, "inbox"), { recursive: true });
+    launched.length = 0;
+    now = 0;
+    app = start();
+  });
+  afterEach(() => {
+    app.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  test("says whether Claude is on this Mac and signed in, and starts its sign-in", async () => {
+    const claude = async () => (await (await call("/api/claude")).json()) as Record<string, unknown>;
+    expect(await claude()).toEqual({ installed: false, signedIn: null, via: null });
+
+    let logins = 0;
+    let signedIn = false;
+    app.close();
+    app = start({ findTool: (c: string) => (c === "claude" ? "/fake/bin/claude" : undefined), claudeAccount: () => ({ status: async () => ({ signedIn }), login: () => void logins++ }) });
+    expect(await claude()).toEqual({ installed: true, signedIn: false, via: "cli" });
+    expect((await post("/api/claude/login", {}, {})).status).toBe(403);
+    expect((await post("/api/claude/login")).status).toBe(200);
+    expect(logins).toBe(1);
+    signedIn = true;
+    expect(await claude()).toEqual({ installed: true, signedIn: true, via: "cli" });
+
+    app.close();
+    app = start({ findClaudeApp: () => "/Applications/Claude.app" });
+    expect(await claude()).toEqual({ installed: true, signedIn: null, via: "app" });
+    expect((await post("/api/claude/login")).status).toBe(409);
+  });
+
+  test("shows the welcome until it is finished or skipped, and Help can bring it back", async () => {
+    expect(await page()).toContain('data-step="welcome"');
+    expect((await post("/api/welcome", {}, {})).status).toBe(403);
+    expect((await post("/api/welcome")).status).toBe(200);
+    expect(await page()).not.toContain('data-step="welcome"');
+    expect(await page("/?welcome")).toContain('data-step="welcome"');
+  });
+
+  test("the start screen behind the welcome card is always the start screen", async () => {
+    await Bun.write(join(root, ".reelseasy.json"), "{}");
+    expect(await page()).toContain('data-step="welcome"');
+    expect(await page()).toContain('src="/?start"');
+    expect(await page("/?start")).not.toContain('data-step="welcome"');
+    expect(await page("/?start&welcome")).not.toContain('data-step="welcome"');
+  });
+
+  test("someone who answered the AI question in an earlier version is not welcomed again", async () => {
+    await Bun.write(join(root, ".reelseasy.json"), '{"asked":true,"assistant":"claude"}');
+    expect(await page()).not.toContain('data-step="welcome"');
+  });
+
+  test("someone with reels goes to them, with the AI question above", async () => {
+    mkdirSync(join(root, "reels", "demo"), { recursive: true });
+    await Bun.write(join(root, "reels", "demo", "edit.json"), "{}");
+    expect(await page()).not.toContain('data-step="welcome"');
+    expect(await page()).toContain("data-setup");
+  });
+
+  test("choosing an assistant in the welcome only remembers it: Terminal stays closed", async () => {
+    expect((await post("/api/assistant", { choice: "codex", open: false })).status).toBe(200);
+    expect(launched).toHaveLength(0);
+    await post("/api/welcome");
+    expect(await page()).toContain("Ask Codex");
+  });
+
+  test("the start screen can tell when its list is out of date, and when the server was restarted", async () => {
+    const stamp = async () => (await (await app.handle(new Request("http://127.0.0.1:4310/api/changes"))).json()) as { server: string; list: string };
+    const before = await stamp();
+    expect(await stamp()).toEqual(before);
+    mkdirSync(join(root, "reels", "demo"), { recursive: true });
+    await Bun.write(join(root, "reels", "demo", "edit.json"), "{}");
+    const after = await stamp();
+    expect(after.list).not.toBe(before.list);
+    expect(after.server).toBe(before.server);
+    app.close();
+    app = start();
+    expect((await stamp()).server).not.toBe(before.server);
+    await post("/api/welcome", {});
+    const html = await page();
+    expect(html).toContain('"/api/changes"');
+    expect(html).toContain(JSON.stringify(await stamp()));
+  });
+
+  test("the Claude app is used when it is there, on the newest reel, and Terminal is not opened", async () => {
+    app.close();
+    app = start({ findClaudeApp: () => "/Applications/Claude.app", findTool: () => "/fake/bin/claude" });
+    expect(await page()).toMatch(/data-tool="claude"[\s\S]*?On this Mac/);
+    mkdirSync(join(root, "reels", "demo"), { recursive: true });
+    await Bun.write(join(root, "reels", "demo", "edit.json"), "{}");
+    await page();
+    expect(await (await post("/api/assistant", { choice: "claude" })).json()).toMatchObject({ installed: true, where: "app" });
+    expect(launched).toHaveLength(1);
+    const link = new URL(launched[0]!);
+    expect(link.searchParams.get("folder")).toBe(root);
+    expect(link.searchParams.get("q")).toContain("demo");
+  });
+
+  test("with neither the app nor the tool, the page to get it opens instead of a Terminal window", async () => {
+    expect(await (await post("/api/assistant", { choice: "claude" })).json()).toMatchObject({ installed: false, where: "web" });
+    expect(launched).toEqual(["https://claude.com/download"]);
+  });
+
+  test("asking for the AI question again does not bring the whole welcome back", async () => {
+    await post("/api/welcome");
+    await post("/api/assistant", { choice: "reset" });
+    expect(await page()).not.toContain('data-step="welcome"');
+    expect(await page()).toContain("data-setup");
+  });
+
+  test("with nothing to download the step is left out and the request says so", async () => {
+    expect(await page()).not.toContain('<section data-step="download"');
+    expect((await call("/api/download")).status).toBe(404);
+    expect((await post("/api/download")).status).toBe(404);
+  });
+
+  test("a download is started from the page, reported, and waited for before a reel is made", async () => {
+    app.close();
+    app = start({ downloads: pretendDownloads({ seconds: 10, now: () => now }) });
+    expect(await page()).toContain('<section data-step="download"');
+    expect((await post("/api/download", {}, {})).status).toBe(403);
+    expect(await (await call("/api/download")).json()).toMatchObject({ state: "idle" });
+    expect(await (await post("/api/download")).json()).toMatchObject({ state: "downloading" });
+    await Bun.write(join(root, "inbox", "a.mov"), "x");
+    const early = await post("/api/ingest", { file: "a.mov" });
+    expect(early.status).toBe(409);
+    expect(((await early.json()) as { error: string }).error).toContain("download");
+    now = 10_000;
+    expect(await (await call("/api/download")).json()).toMatchObject({ state: "done" });
+  });
+
+  test("a download can be cancelled from the page", async () => {
+    expect((await post("/api/download/cancel")).status).toBe(404);
+    app.close();
+    now = 0;
+    app = start({ downloads: pretendDownloads({ seconds: 10, now: () => now }) });
+    await post("/api/download");
+    now = 3000;
+    expect((await post("/api/download/cancel", {}, {})).status).toBe(403);
+    expect(await (await post("/api/download/cancel")).json()).toMatchObject({ state: "idle" });
   });
 });

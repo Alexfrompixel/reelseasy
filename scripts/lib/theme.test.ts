@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { BRAND, previewTuningJs, studioSkinCss, studioSkinJs, TOKENS, tokensCss } from "./theme";
+import { BRAND, controlsCss, previewTuningJs, studioSkinCss, studioSkinJs, TOKENS, tokensCss } from "./theme";
 
 /** WCAG contrast ratio of two #rrggbb colours. */
 function contrast(a: string, b: string): number {
@@ -60,6 +60,29 @@ describe("the skin over the timeline editor", () => {
     expect(js).toContain("MutationObserver");
   });
 
+  test("hides the timeline rows that only carry zooms and transitions, not pieces, captions or sounds", () => {
+    for (const id of ["stage", "cam", "veil"]) expect(css).toContain(`[data-el-id="index.html#${id}"]`);
+    expect(css).not.toMatch(/index\.html#(p1|captions|sfx)/);
+    // Hidden in place: the editor finds the row under the mouse by its height, so none may collapse.
+    expect(css).toMatch(/index\.html#stage[^{]*\{ visibility: hidden !important; \}/);
+  });
+
+  test("closes the developer tabs once for each reel, so one opened again from Window stays open", () => {
+    const js = studioSkinJs();
+    expect(js).toContain(JSON.stringify(["Compositions", "Assets", "Code", "Catalog"]));
+    expect(js).toContain("localStorage");
+    expect(js).not.toContain('"Timeline"');
+  });
+
+  test("after an upload, says once in the editor what the first cut took out", () => {
+    const js = studioSkinJs("http://127.0.0.1:4310", { "my-clip": "First cut done: 3 pauses taken out, 5.1 s shorter." });
+    expect(js).toContain("First cut done: 3 pauses taken out, 5.1 s shorter.");
+    expect(js).toContain("reelseasy-cut-shown:");
+    expect(js).toContain("window.top");
+    expect(js).toContain('role", "status"');
+    expect(studioSkinJs("http://127.0.0.1:4310")).not.toContain("First cut done");
+  });
+
   test("puts our name where the editor's maker had its logo, served from this Mac", () => {
     const js = studioSkinJs("http://127.0.0.1:4310");
     expect(js).toContain('svg[aria-label="Hyperframes"]');
@@ -109,5 +132,13 @@ describe("smooth playback in the preview", () => {
 
   test("draws effects at the reel's own size, not at four times that on a Retina screen", () => {
     expect(page.devicePixelRatio).toBe(1);
+  });
+});
+
+describe("controlsCss", () => {
+  test("colours every button from the tokens and keeps a visible focus ring", () => {
+    expect(controlsCss()).toContain("button.primary { background: var(--accent)");
+    expect(controlsCss()).toMatch(/:focus-visible[^{]*\{ outline: 2px/);
+    expect(controlsCss()).not.toMatch(/#[0-9a-f]{3,6}/i);
   });
 });

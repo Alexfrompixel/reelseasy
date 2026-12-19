@@ -8,9 +8,11 @@ import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { createServer } from "node:net";
 import { basename, extname, isAbsolute, join } from "node:path";
 import { slugify } from "./media";
-import { applyReel, importClip, ingestClip, listReels, renderReel, ROOT, watchReel, type ReelInfo } from "./pipeline";
-import { ASSISTANTS, findTool, isAssistant, prepareLauncher, readSettings, writeSettings, type AssistantId, type Settings } from "./assistant";
-import { BRAND, previewTuningJs, studioSkinCss, studioSkinJs, tokensCss } from "./theme";
+import { applyReel, firstCutFacts, importClip, ingestClip, listReels, renderReel, ROOT, watchReel, type ReelInfo } from "./pipeline";
+import { ASSISTANTS, claudeAccount, claudeAppLink, type ClaudeAccount, findClaudeApp, findTool, isAssistant, prepareLauncher, readSettings, writeSettings, type AssistantId, type Settings } from "./assistant";
+import { BRAND, controlsCss, previewTuningJs, studioSkinCss, studioSkinJs, tokensCss } from "./theme";
+import { waiting, type Downloads, type DownloadView } from "./downloads";
+import { downloadJs, onboardingHtml, size } from "./onboarding";
 import { EXTENSION, isDirty, listProjects, nameOf, openProject, projectOf, projectsDir, revertProject, saveProject, saveProjectAs, uniqueSlug } from "./document";
 
 const VIDEO = new Set([".mov", ".mp4", ".m4v"]);
@@ -36,7 +38,7 @@ function setupCard(ai: AssistantView): string {
   const found = (Object.keys(ASSISTANTS) as AssistantId[]).filter((id) => ai.tools[id]).map((id) => ASSISTANTS[id].name);
   return `<section class="setup glass" data-setup>
       <h2>Do you edit with an AI?</h2>
-      <p>${BRAND} has no AI of its own. If you use Claude Code or Codex, the coding agent from the makers of ChatGPT, it can edit your reels when you tell it what you want. Pick one and it opens in your reel folder, ready to go.</p>
+      <p>${BRAND} has no AI of its own. If you use Claude Code or Codex, the coding agent from the makers of ChatGPT, it can edit your reels when you tell it what you want. Pick one and it opens on your reel folder, ready to go.</p>
       <div class="actions">
         <button class="primary" data-assistant="claude">${ASSISTANTS.claude.label}</button>
         <button data-assistant="codex">${ASSISTANTS.codex.label}</button>
@@ -49,8 +51,34 @@ function setupCard(ai: AssistantView): string {
 /** A recent project file as the start screen shows it. */
 export type ProjectCard = ReelInfo & { name: string; path: string; dirty?: boolean };
 
+/** For someone who skipped the first-run download, or left while it ran. */
+const downloadCard = (view: DownloadView) => `<section class="setup glass" data-fetch>
+      <h2>${view.state === "downloading" ? "Getting ready" : "One download before your first reel"}</h2>
+      <p data-fetch-line role="status">${BRAND} needs its speech model and video renderer on this Mac, ${size(view.items.reduce((all, item) => all + item.bytes, 0))} together. You download them once.</p>
+      <div class="meter"><i></i></div>
+      <div class="actions"><button class="primary" data-download${view.state === "downloading" ? " hidden" : ""}>Download</button></div>
+    </section>`;
+
 /** The start screen: recent project files, and New and Open. */
-export function launcherHtml(reels: ProjectCard[], ai?: AssistantView): string {
+/** Which server drew the start screen, and a fingerprint of the list on it. */
+export interface Changes {
+  server: string;
+  list: string;
+}
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const cutWhat = (f: CutFacts) => [f.pauses ? plural(f.pauses, "pause") : "", f.retakes ? plural(f.retakes, "retake") : ""].filter(Boolean).join(" and ");
+type CutFacts = { pauses?: number; retakes?: number; saved?: number };
+
+/** The note shown once in the editor after an upload. */
+export function firstCutNote(f: CutFacts): string | undefined {
+  if (f.pauses === undefined) return undefined;
+  if (!f.pauses && !f.retakes) return "First cut done: no long pauses to take out.";
+  return `First cut done: ${cutWhat(f)} taken out, ${(f.saved ?? 0).toFixed(1)} s shorter.`;
+}
+
+export function launcherHtml(reels: ProjectCard[], ai?: AssistantView, downloads?: DownloadView, changes?: Changes): string {
+  const fetching = waiting(downloads);
   const chosen = ai?.asked && isAssistant(ai.assistant) ? ai.assistant : undefined;
   const aiButtons = !ai?.asked
     ? ""
@@ -60,6 +88,11 @@ export function launcherHtml(reels: ProjectCard[], ai?: AssistantView): string {
   const state = (r: ProjectCard) => (r.dirty ? "Unsaved changes" : r.rendered ? "Exported" : r.built ? "Not exported yet" : "New");
   const facts = (r: ProjectCard) =>
     [r.seconds ? length(r.seconds) : "", r.pieces ? `${r.pieces} ${r.pieces === 1 ? "piece" : "pieces"}` : ""].filter(Boolean).join(" · ");
+  const cutLine = (r: ProjectCard) => {
+    if (r.pauses === undefined) return "";
+    if (!r.pauses && !r.retakes) return "No long pauses to cut";
+    return `${cutWhat(r)} cut (${(r.saved ?? 0).toFixed(1)} s)`;
+  };
   const reelCards = reels
     .map(
       (r) => `<li class="reel glass">
@@ -67,7 +100,7 @@ export function launcherHtml(reels: ProjectCard[], ai?: AssistantView): string {
           <img src="/thumb/${esc(r.slug)}.jpg?v=${Math.round(r.modified)}" alt="" loading="lazy" onerror="this.remove()">
           <span class="state${r.dirty ? " unsaved" : r.rendered ? " done" : ""}">${state(r)}</span>
         </button>
-        <div class="meta"><strong title="${esc(r.path)}">${esc(r.name)}</strong><span>${facts(r) || "Not cut yet"}</span></div>
+        <div class="meta"><strong title="${esc(r.path)}">${esc(r.name)}</strong><span>${facts(r) || "Not cut yet"}</span>${cutLine(r) ? `<span class="cut">${cutLine(r)}</span>` : ""}</div>
         <div class="actions">
           <button class="primary" data-project="${esc(r.path)}">Edit</button>
           <button data-render="${esc(r.slug)}">Export</button>
@@ -76,7 +109,12 @@ export function launcherHtml(reels: ProjectCard[], ai?: AssistantView): string {
       </li>`,
     )
     .join("\n");
-  const noReels = `<p class="empty glass">No reels yet. Press New reel and pick an iPhone clip, or drop one on the ${BRAND} icon in the Dock.</p>`;
+  const noReels = `<div class="empty">
+      <h2>Your reels will be here</h2>
+      <p>Pick a clip of someone talking, filmed upright. ${BRAND} cuts the pauses, adds captions and opens it in the editor.</p>
+      <button class="primary" data-file="new">New reel</button>
+      <p class="hint">Or drop a clip on the ${BRAND} icon in the Dock.</p>
+    </div>`;
 
   return `<!doctype html>
 <html lang="en">
@@ -119,22 +157,22 @@ export function launcherHtml(reels: ProjectCard[], ai?: AssistantView): string {
   .head h1 { margin: 0 auto 0 0; }
   .meta { padding: 0 4px; min-width: 0; }
   .meta strong { display: block; font-size: 15px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .meta span { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+  .meta span { display: block; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+  .meta .cut { margin-top: 2px; font-size: 12px; }
   .actions { display: flex; gap: 8px; flex-wrap: wrap; }
   .reel .actions .primary { flex: 1; }
   .reel .actions button { height: 30px; padding: 0 10px; font-size: 13px; }
-  button, select { font: inherit; font-weight: 600; height: 34px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--line-strong); background: rgba(255, 255, 255, 0.05);
-    color: var(--ink); cursor: pointer; transition: background 0.15s ease, border-color 0.15s ease, transform 0.08s ease; }
-  button:hover, select:hover { background: rgba(255, 255, 255, 0.1); }
-  button:active { transform: scale(0.97); }
-  button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
-  button.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
-  button.quiet { border-color: transparent; background: transparent; color: var(--muted); padding: 0 8px; }
-  button.quiet:hover { color: var(--ink); background: rgba(255, 255, 255, 0.06); }
-  button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  button:disabled, select:disabled { opacity: 0.5; cursor: default; }
+  ${controlsCss()}
   select { max-width: 100%; padding: 0 10px; }
-  .empty { color: var(--muted); padding: 22px; margin: 0; max-width: 560px; }
+  [hidden] { display: none !important; }
+  .empty { display: grid; justify-items: center; text-align: center; padding: clamp(16px, 13vh - 56px, 120px) 24px 24px; color: var(--muted); }
+  .empty h2 { font-size: 22px; letter-spacing: -0.02em; color: var(--ink); margin: 0 0 8px; }
+  .empty p { margin: 0 0 22px; max-width: 46ch; font-size: 15px; text-wrap: pretty; }
+  .empty button { height: 40px; padding: 0 20px; font-size: 15px; }
+  .empty .hint { font-size: 13px; margin: 14px 0 0; }
+  .meter { height: 8px; border-radius: 4px; background: var(--raised); overflow: hidden; margin-bottom: 16px; max-width: 520px; }
+  .meter i { display: block; height: 100%; background: var(--accent); transform: scaleX(var(--done, 0)); transform-origin: left; transition: transform 0.5s linear; }
+  [data-fetch-line] { font-variant-numeric: tabular-nums; }
   .setup { padding: 22px 24px; margin-bottom: 28px; max-width: 760px; }
   .setup h2 { font-size: 18px; margin-bottom: 8px; }
   .setup p { color: var(--muted); margin: 0 0 16px; max-width: 64ch; }
@@ -157,11 +195,12 @@ export function launcherHtml(reels: ProjectCard[], ai?: AssistantView): string {
 </header>
 <div class="layout">
   <main>
+    ${fetching ? downloadCard(downloads) : ""}
     ${ai && !ai.asked ? setupCard(ai) : ""}
     <div class="head">
       <h1>Recent reels<span>${reels.length || ""}</span></h1>
       <button data-file="open">Open…</button>
-      <button class="primary" data-file="new">New reel</button>
+      ${reels.length ? '<button class="primary" data-file="new">New reel</button>' : ""}
     </div>
     ${reels.length ? `<ul class="reels">${reelCards}</ul>` : noReels}
   </main>
@@ -170,21 +209,57 @@ export function launcherHtml(reels: ProjectCard[], ai?: AssistantView): string {
 <script>
   const status = document.getElementById("status");
   const say = (text, kind) => { status.textContent = text; status.className = kind || ""; };
-  async function post(path, body) {
-    const res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-Reel-Editor": "1" }, body: JSON.stringify(body) });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || "Something went wrong");
-    return data;
-  }
+  ${downloadJs()}
+  let working = false;
   async function act(button, message, work) {
+    working = true;
     document.querySelectorAll("button, select").forEach((b) => (b.disabled = true));
     say(message, "busy");
     try { await work(); if (status.className === "busy") say(""); } catch (error) { say(error.message, "error"); }
     document.querySelectorAll("button, select").forEach((b) => (b.disabled = false));
+    working = false;
   }
+  // Keep the list current by itself: a reel changed by a coding agent, a new one, an export.
+  // Only the list is swapped, so a message at the bottom stays. A restarted server gets a fresh page.
+  let seen = ${JSON.stringify(changes ?? null)};
+  async function refresh() {
+    if (!seen || working || document.hidden || document.querySelector("[data-fetch]")) return;
+    const now = await (await fetch("/api/changes")).json();
+    if (working) return;
+    if (now.server !== seen.server) return location.reload();
+    if (now.list === seen.list) return;
+    const page = new DOMParser().parseFromString(await (await fetch("/")).text(), "text/html");
+    const fresh = page.querySelector(".layout > main");
+    if (working || !fresh) return;
+    document.querySelector(".layout > main").replaceWith(fresh);
+    seen = now;
+  }
+  const again = () => refresh().catch(() => {}).then(() => setTimeout(again, 2000));
+  setTimeout(again, 2000);
+  // Until the first-run download is done there is nothing to make a reel with.
+  const fetching = document.querySelector("[data-fetch]");
+  const newReel = document.querySelectorAll('[data-file="new"]');
+  function showDownload(view, sum) {
+    if (view.state === "done") {
+      fetching.remove();
+      newReel.forEach((b) => (b.disabled = false));
+      return say("Downloaded. Pick a clip to make your first reel.");
+    }
+    newReel.forEach((b) => (b.disabled = true));
+    const busy = view.state === "downloading", button = fetching.querySelector(".actions button");
+    fetching.querySelector(".meter i").style.setProperty("--done", sum.got / sum.all);
+    button.hidden = busy;
+    if (busy) fetching.querySelector("[data-fetch-line]").textContent = "Downloading the speech model and video renderer: " + sum.text + ".";
+    if (view.state === "failed") {
+      button.textContent = "Try again";
+      fetching.querySelector("[data-fetch-line]").textContent = PROBLEMS[view.problem] || PROBLEMS.other;
+    }
+  }
+  if (fetching) watchDownload(showDownload);
   document.addEventListener("click", (event) => {
     const b = event.target.closest("button");
     if (!b) return;
+    if ("download" in b.dataset) post("/api/download").then(() => watchDownload(showDownload), (error) => say(error.message, "error"));
     if (b.dataset.project) act(b, "Opening the editor…", async () => {
       const { url } = await post("/api/project/open", { path: b.dataset.project });
       location.href = url;
@@ -209,9 +284,9 @@ export function launcherHtml(reels: ProjectCard[], ai?: AssistantView): string {
       if (choice === "none" || choice === "reset") return location.reload();
       const setup = document.querySelector("section.setup");
       if (setup) setup.remove();
-      say(r.installed
-        ? r.name + " is opening in Terminal, in your reel folder. Try: Make the reel I have open punchier."
-        : r.name + " is not on this Mac yet. The Terminal window that opened shows where to get it: " + r.install);
+      say(r.where === "app" ? "The Claude app is opening. Allow the folder, finish the sentence and press Return. For example: make the captions yellow."
+        : r.where === "terminal" ? r.name + " is opening in Terminal, in your reel folder. Tell it which reel, and what to change."
+        : r.name + " is not on this Mac yet. The page to get it is opening in your browser.");
     });
   });
 </script>
@@ -240,6 +315,12 @@ export type AppOptions = {
   launch?: (path: string) => void;
   /** Finds a command line tool on this Mac. Replaced in tests. */
   findTool?: (command: string) => string | undefined;
+  /** Finds the Claude app. Replaced in tests. */
+  findClaudeApp?: () => string | undefined;
+  /** Claude Code's sign-in, given where its command is. Replaced in tests and by --pretend-signed-out. */
+  claudeAccount?: (cli: string) => ClaudeAccount;
+  /** The first-run download of the speech model and renderer. Left out when both came with the setup: then there is no download step. */
+  downloads?: Downloads;
 };
 
 export function createApp(opts: AppOptions = {}) {
@@ -247,9 +328,13 @@ export function createApp(opts: AppOptions = {}) {
   const log = opts.log ?? (() => {});
   const launch = opts.launch ?? ((path: string) => void Bun.spawn(["open", path]));
   const tool = opts.findTool ?? ((command: string) => findTool(command));
+  const claudeApp = opts.findClaudeApp ?? (() => findClaudeApp());
+  let account: { cli: string; it: ClaudeAccount } | undefined;
+  const accountOf = (cli: string) => (account?.cli === cli ? account.it : (account = { cli, it: (opts.claudeAccount ?? claudeAccount)(cli) }).it);
   const projects = opts.projects ?? projectsDir();
 
   // Every reel gets a project file: reels made before there were any, or from the command line.
+  const told = new Set<string>();
   function adopt() {
     const reels = join(root, "reels");
     const slugs = existsSync(reels) ? readdirSync(reels).filter((slug) => existsSync(join(reels, slug, "edit.json"))) : [];
@@ -257,7 +342,10 @@ export function createApp(opts: AppOptions = {}) {
       try {
         projectOf(root, slug, projects);
       } catch (error) {
-        log(`${slug}: could not save a project file: ${(error as Error).message}`);
+        // The open start screen asks every two seconds: say it once.
+        const text = `${slug}: could not save a project file: ${(error as Error).message}`;
+        if (!told.has(text)) log(text);
+        told.add(text);
       }
     }
   }
@@ -274,9 +362,19 @@ export function createApp(opts: AppOptions = {}) {
 
   function assistantView(): AssistantView {
     const settings = readSettings(root);
-    return { asked: settings.asked === true, assistant: settings.assistant, tools: { claude: Boolean(tool("claude")), codex: Boolean(tool("codex")) } };
+    return { asked: settings.asked === true, assistant: settings.assistant, tools: { claude: Boolean(claudeApp() ?? tool("claude")), codex: Boolean(tool("codex")) } };
   }
   const editors = new Map<string, Editor>();
+  /** Notes for reels just uploaded, shown once when their editor opens. Kept ten minutes. */
+  const notes = new Map<string, { text: string; at: number }>();
+  const freshNotes = () => {
+    for (const [slug, note] of notes) if (Date.now() - note.at > 600_000) notes.delete(slug);
+    return Object.fromEntries([...notes].map(([slug, note]) => [slug, note.text]));
+  };
+
+  /** What the start screen compares to know that its list, or the whole page, is out of date. */
+  const started = crypto.randomUUID();
+  const changes = (reels: ProjectCard[]): Changes => ({ server: started, list: Bun.hash(JSON.stringify([reels, assistantView()])).toString(36) });
 
   const json = (data: unknown, status = 200) =>
     new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
@@ -368,9 +466,31 @@ export function createApp(opts: AppOptions = {}) {
     try {
       if (req.method === "GET" && pathname === "/") {
         adopt();
-        return new Response(launcherHtml(await cards(), assistantView()), {
+        const reels = await cards();
+        const ai = assistantView();
+        const { welcomed, asked } = readSettings(root);
+        // New here: not through the first steps, and nothing from an earlier version (an answer, or reels).
+        const first = !welcomed && !asked && !reels.length;
+        // ?start is the start screen itself, as the welcome card shows it dimmed behind.
+        const params = new URL(req.url).searchParams;
+        const welcome = !params.has("start") && (first || params.has("welcome"));
+        const downloads = opts.downloads?.view();
+        return new Response(welcome ? onboardingHtml({ tools: ai.tools, downloads, cancel: Boolean(opts.downloads?.cancel) }) : launcherHtml(reels, ai, downloads, changes(reels)), {
           headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
         });
+      }
+      if (req.method === "GET" && pathname === "/api/download") {
+        return opts.downloads ? json(opts.downloads.view()) : fail("There is nothing to download", 404);
+      }
+      if (req.method === "GET" && pathname === "/api/changes") {
+        adopt();
+        return json(changes(await cards()));
+      }
+      if (req.method === "GET" && pathname === "/api/claude") {
+        // Claude Code's command can tell whether it is signed in. The Claude app signs in by itself.
+        const cli = tool("claude");
+        if (cli) return json({ installed: true, signedIn: (await accountOf(cli).status()).signedIn, via: "cli" });
+        return json({ installed: Boolean(claudeApp()), signedIn: null, via: claudeApp() ? "app" : null });
       }
       if (req.method === "GET" && pathname === "/api/state") {
         return json({ reels: await listReels(root), inbox: inbox() });
@@ -379,7 +499,7 @@ export function createApp(opts: AppOptions = {}) {
         return new Response(studioSkinCss(), { headers: { "Content-Type": "text/css; charset=utf-8", "Cache-Control": "no-store" } });
       }
       if (req.method === "GET" && pathname === "/skin.js") {
-        return new Response(studioSkinJs(new URL(req.url).origin), { headers: { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-store" } });
+        return new Response(studioSkinJs(new URL(req.url).origin, freshNotes()), { headers: { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-store" } });
       }
       if (req.method === "GET" && pathname === "/preview.js") {
         return new Response(previewTuningJs(), { headers: { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-store" } });
@@ -398,23 +518,54 @@ export function createApp(opts: AppOptions = {}) {
 
       // Only this app's own page sends this header; another website cannot.
       if (req.headers.get("X-Reel-Editor") !== "1") return fail("Not allowed", 403);
-      const body = (await req.json().catch(() => ({}))) as { slug?: unknown; file?: unknown; choice?: unknown; path?: unknown; discard?: unknown };
+      const body = (await req.json().catch(() => ({}))) as { slug?: unknown; file?: unknown; choice?: unknown; open?: unknown; path?: unknown; discard?: unknown };
+
+      if (pathname === "/api/welcome") {
+        writeSettings(root, { ...readSettings(root), welcomed: true });
+        return json({ ok: true });
+      }
+      if (pathname === "/api/download") {
+        if (!opts.downloads) return fail("There is nothing to download", 404);
+        opts.downloads.start();
+        return json(opts.downloads.view());
+      }
+      if (pathname === "/api/download/cancel") {
+        if (!opts.downloads?.cancel) return fail("There is no download to cancel", 404);
+        opts.downloads.cancel();
+        return json(opts.downloads.view());
+      }
 
       // Editing by chat: remember the answer and start the chosen assistant in the reel folder.
+      if (pathname === "/api/claude/login") {
+        const cli = tool("claude");
+        if (!cli) return fail("Claude Code's command is not on this Mac: sign in from the Claude app instead", 409);
+        accountOf(cli).login();
+        return json({ ok: true });
+      }
       if (pathname === "/api/assistant") {
         if (body.choice === "reset") {
-          writeSettings(root, {});
+          writeSettings(root, { welcomed: true });
           return json({ ok: true });
         }
         if (body.choice === "none") {
-          writeSettings(root, { asked: true, assistant: "none" });
+          writeSettings(root, { ...readSettings(root), asked: true, assistant: "none" });
           return json({ ok: true });
         }
         if (!isAssistant(body.choice)) return fail("Choose Claude, ChatGPT or not now");
         const assistant = ASSISTANTS[body.choice];
-        writeSettings(root, { asked: true, assistant: body.choice });
-        launch(prepareLauncher(root, body.choice));
-        return json({ ok: true, name: assistant.name, installed: Boolean(tool(assistant.command)), install: assistant.install });
+        writeSettings(root, { ...readSettings(root), asked: true, assistant: body.choice });
+        // The Claude app when it is there, else the tool in Terminal, else the page to get it from.
+        const where = body.choice === "claude" && claudeApp() ? "app" : tool(assistant.command) ? "terminal" : "web";
+        if (body.open !== false) {
+          const newest = listProjects(root).find((p) => existsSync(join(root, "reels", p.slug, "edit.json")));
+          launch(where === "app" ? claudeAppLink(root, newest?.slug) : where === "terminal" ? prepareLauncher(root, body.choice) : assistant.install);
+        }
+        return json({ ok: true, name: assistant.name, installed: where !== "web", where, install: assistant.install });
+      }
+
+      const needsDownload = ["/api/ingest", "/api/import", "/api/render"].includes(pathname);
+      if (needsDownload && waiting(opts.downloads?.view())) {
+        return fail(`${BRAND} is still missing its speech model and video renderer. Finish the download on the start screen first.`, 409);
       }
 
       if (pathname === "/api/ingest") {
@@ -426,7 +577,9 @@ export function createApp(opts: AppOptions = {}) {
         const result = await ingestClip(path, { root, log, name: uniqueSlug(root, slugify(path)) });
         await applyReel(result.slug, { root });
         projectOf(root, result.slug, projects);
-        return json({ slug: result.slug });
+        const note = firstCutNote(await firstCutFacts(join(root, "reels", result.slug)));
+        if (note) notes.set(result.slug, { text: note, at: Date.now() });
+        return json({ slug: result.slug, note });
       }
 
       if (pathname === "/api/project/open") {

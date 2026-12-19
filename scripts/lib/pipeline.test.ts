@@ -181,6 +181,12 @@ describe("listReels", () => {
     expect(reels.map((r) => r.slug)).toEqual(["demo"]);
     expect(reels[0]!.built).toBe(true);
   });
+
+  test("a reel whose working copy or pauses are missing is still listed, without what its first cut took out", async () => {
+    const reel = (await listReels(root))[0]!;
+    expect(reel.slug).toBe("demo");
+    expect(reel.pauses).toBeUndefined();
+  });
 });
 
 describe("a reel with a second clip, transitions and effects", () => {

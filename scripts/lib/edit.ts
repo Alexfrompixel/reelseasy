@@ -264,6 +264,20 @@ export function dropRetakes(keeps: Range[], words: Word[], opts: { window?: numb
   };
 }
 
+/**
+ * What the first cut takes out of a clip, worked out again from the pauses and
+ * words found when it came in: the pauses (at the start, between phrases, at the
+ * end), the phrases said again, and the seconds saved. Later edits do not change it.
+ */
+export function firstCut(silences: Range[], words: Word[], duration: number, fps = 30): { pauses: number; retakes: number; seconds: number } {
+  const phrases = speechKeeps(silences, duration, { words });
+  const { keeps, dropped } = dropRetakes(phrases, words);
+  if (!phrases.length) return { pauses: 0, retakes: 0, seconds: 0 };
+  const edges = (phrases[0]![0] > 0.05 ? 1 : 0) + (duration - phrases.at(-1)![1] > 0.05 ? 1 : 0);
+  const seconds = Math.max(0, round(duration - cutDuration(snapKeeps(keeps, fps, duration))));
+  return { pauses: phrases.length - 1 + edges, retakes: dropped.length, seconds: seconds < 0.05 ? 0 : seconds };
+}
+
 /** Remove `cuts` from `keeps`; leftovers shorter than 0.1 s are dropped. */
 export function subtractRanges(keeps: Range[], cuts: Range[]): Range[] {
   let out = keeps.map(([s, e]) => [s, e] as Range);

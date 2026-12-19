@@ -9,7 +9,7 @@
  *   bun scripts/reel.ts save   <slug>
  *   bun scripts/reel.ts layout <slug>
  *   bun scripts/reel.ts list
- *   bun scripts/reel.ts serve  [--port 4310]
+ *   bun scripts/reel.ts serve  [--port 4310] [--pretend-download [offline|space|other]] [--pretend-no-ai] [--pretend-signed-out]
  *   bun scripts/reel.ts sounds [--force]
  *
  * ingest  transcribes a clip, prepares its working copy and writes a starter edit.json
@@ -23,7 +23,13 @@
  * render  renders the reel to exports/<slug>.mp4 and checks the file
  * layout  finds the speaker's face again and lays the reel out around it
  * save    saves the reel's working copy into its .reelseasy project file
- * serve   runs the local app: reel list, editor and export, on this Mac only
+ * serve   runs the local app: reel list, editor and export, on this Mac only.
+ *         --pretend-download shows the first-run download screens without downloading
+ *         anything; with a reason after it, the download stops half way once.
+ *         --pretend-no-ai acts as if neither Claude nor Codex were on this Mac,
+ *         to try what someone new sees. --pretend-signed-out acts as if Claude Code
+ *         were signed out: "Sign in to Claude" opens nothing, and a few seconds
+ *         later counts as signed in
  * sounds  makes the sounds this repository may not hand out itself, from the
  *         originals inside HyperFrames. Runs by itself after "bun install".
  */
@@ -33,6 +39,7 @@ import { applyReel, importClip, ingestClip, listReels, placeByFace, reelFace, re
 import { join } from "node:path";
 import type { Edit } from "./lib/edit";
 import { projectOf, saveProject } from "./lib/document";
+import type { DownloadProblem } from "./lib/downloads";
 
 export type Args = { command?: string; targets: string[]; options: Record<string, string | true> };
 
@@ -166,7 +173,16 @@ ${r.size.width}x${r.size.height}, ${r.codec}${r.audio ? " + " + r.audio : ", NO 
 
   async serve({ options }) {
     const { startServer } = await import("./lib/server");
-    const server = await startServer({ port: Number(text(options.port) ?? 4310), log: (line) => console.log(line) });
+    const { pretendDownloads } = await import("./lib/downloads");
+    const { pretendAccount } = await import("./lib/assistant");
+    const fail = text(options["pretend-download"]);
+    const server = await startServer({
+      port: Number(text(options.port) ?? 4310),
+      log: (line) => console.log(line),
+      downloads: options["pretend-download"] ? pretendDownloads({ fail: fail as DownloadProblem | undefined }) : undefined,
+      ...(options["pretend-no-ai"] ? { findClaudeApp: () => undefined, findTool: () => undefined } : {}),
+      ...(options["pretend-signed-out"] ? { claudeAccount: () => pretendAccount() } : {}),
+    });
     console.log(`ReelsEasy is running at ${server.url} (this Mac only). Ctrl-C stops it.`);
     await new Promise(() => {});
   },

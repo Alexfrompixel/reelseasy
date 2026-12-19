@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   cutDuration,
   dropRetakes,
+  firstCut,
   editPieces,
   groupCaptions,
   piecesFromKeeps,
@@ -612,5 +613,30 @@ describe("dropRetakes", () => {
   test("a repeat far away is not a retake", () => {
     const { words, keeps } = phrases(["what is left for us", ...Array.from({ length: 30 }, (_, i) => `alpha${i} beta${i} gamma${i}`), "what is left for us"]);
     expect(dropRetakes(keeps, words, { window: 20 }).dropped).toEqual([]);
+  });
+});
+
+describe("firstCut", () => {
+  const say = (text: string, from: number) =>
+    text.split(" ").map((word, i) => ({ id: `w${from * 10 + i}`, text: word, start: from + i * 0.3, end: from + i * 0.3 + 0.25 }));
+
+  test("counts the pauses taken out at the start, between phrases and at the end, and the time saved", () => {
+    const words = [...say("Hello there", 1), ...say("this is a test", 3)];
+    const silences: Range[] = [[0, 1], [1.6, 3], [4.2, 6]];
+    const cut = firstCut(silences, words, 6);
+    expect(cut.pauses).toBe(3);
+    expect(cut.retakes).toBe(0);
+    expect(cut.seconds).toBeGreaterThan(3);
+    expect(cut.seconds).toBeLessThan(4.2);
+  });
+
+  test("a phrase said again counts as a retake, and its pause still counts", () => {
+    const words = [...say("Today I want to", 0), ...say("Today I want to show you", 2)];
+    const cut = firstCut([[1.2, 2]], words, 3.8);
+    expect(cut).toMatchObject({ pauses: 1, retakes: 1 });
+  });
+
+  test("a clip without long pauses has nothing taken out", () => {
+    expect(firstCut([[2, 2.2]], say("one two three four five six seven eight", 0), 2.4)).toEqual({ pauses: 0, retakes: 0, seconds: 0 });
   });
 });

@@ -64,13 +64,13 @@ The app remembers where this folder is, so run `bash app/build.sh` again if you 
 - **Start a reel:** press "New reel" (File > New Reel…, Cmd+N) and pick a clip, or drop one on the Dock icon. It is transcribed, cut and laid out, and the editor opens.
 - **Project files:** every reel is one `.reelseasy` file, in `~/Movies/ReelsEasy/` unless you save it somewhere else. It holds the whole reel, video included, so you can move, back up or send it. Changes are unsaved until File > Save (Cmd+S); Save As (Cmd+Shift+S) makes a copy under a new name. Leaving a reel with unsaved changes asks Save, Don't Save or Cancel. The start screen shows your recent files; "Open…" (Cmd+O) or a double-click in Finder opens any other.
 - **Edit:** drag pieces to reorder them, drag their edges to trim, split at the playhead, move sounds, change the grade. Captions follow the pieces by themselves.
-- **Effects and transitions:** each effect is a short clip on its own lane. Drag it, trim it or delete it. Transitions show as keyframes on the "Stage" and "Veil" rows.
+- **Effects and transitions:** each effect is a short clip on its own lane. Drag it, trim it or delete it. Transitions are not shown on the timeline; change them by asking your coding agent.
 - **Export:** go back with "All Reels" and press "Export". The file lands in `exports/`.
 - **Another clip in a reel:** there is no button for this yet. Ask your coding agent, or use `import` (below).
 
 ## Use it with a coding agent
 
-The first time you open the app it asks whether you edit with Claude Code or with Codex, the coding agent from the makers of ChatGPT. Pick one and it opens in Terminal, in this folder, ready to take instructions. Later, the "Ask Claude" or "Ask Codex" button in the app does the same. You can also open the agent in this folder yourself: Claude Code reads `CLAUDE.md`, Codex reads `AGENTS.md`. So far only Claude Code has been tried.
+The first time you open the app it asks whether you edit with Claude Code or with Codex, the coding agent from the makers of ChatGPT. Pick one, and the "Ask Claude" or "Ask Codex" button on the start screen opens it on this folder, ready to take instructions: Claude in the Claude app when you have it, otherwise in Terminal. You can also open the agent in this folder yourself: Claude Code reads `CLAUDE.md`, Codex reads `AGENTS.md`. So far only Claude Code has been tried.
 
 Then say what you want:
 
