@@ -129,10 +129,23 @@ export function claudeAccount(
   };
 }
 
-/** For trying the sign-in without signing out: signed out until sign-in starts, signed in `after` ms later. */
-export function pretendAccount(opts: { after?: number; clock?: () => number } = {}): ClaudeAccount {
+export const PRETEND_SIGN_IN = ["no-login", "slow"] as const;
+
+/**
+ * For trying the sign-in without signing out: signed out until sign-in starts, signed in `after` ms later.
+ * `fail` tries what goes wrong: the sign-in cannot be opened (B3), or Claude Code never answers (B4).
+ */
+export function pretendAccount(opts: { after?: number; clock?: () => number; fail?: (typeof PRETEND_SIGN_IN)[number] } = {}): ClaudeAccount {
   const clock = opts.clock ?? Date.now;
   let started: number | undefined;
+  if (opts.fail === "slow") return { status: () => new Promise(() => {}), login: () => {} };
+  if (opts.fail === "no-login")
+    return {
+      status: async () => ({ signedIn: false }),
+      login: () => {
+        throw new Error("Pretend: the sign-in could not be opened");
+      },
+    };
   return {
     status: async () => ({ signedIn: started !== undefined && clock() - started >= (opts.after ?? 4000) }),
     login: () => void (started ??= clock()),

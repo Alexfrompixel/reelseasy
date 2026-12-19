@@ -500,13 +500,14 @@ export function createApp(opts: AppOptions = {}) {
         const params = new URL(req.url).searchParams;
         const welcome = !params.has("start") && (first || params.has("welcome"));
         const downloads = opts.downloads?.view();
-        return new Response(welcome ? onboardingHtml({ tools: ai.tools, downloads, cancel: Boolean(opts.downloads?.cancel) }) : launcherHtml(reels, ai, downloads, changes(reels)), {
+        return new Response(welcome ? onboardingHtml({ tools: ai.tools, last: ai.assistant, downloads, cancel: Boolean(opts.downloads?.cancel) }) : launcherHtml(reels, ai, downloads, changes(reels)), {
           headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
         });
       }
       if (req.method === "GET" && pathname === "/api/download") {
         return opts.downloads ? json(opts.downloads.view()) : fail("There is nothing to download", 404);
       }
+      if (req.method === "GET" && pathname === "/api/tools") return json(assistantView().tools);
       if (req.method === "GET" && pathname === "/api/reel/job") {
         const job = jobs.get(new URL(req.url).searchParams.get("id") ?? "");
         return job ? json(job) : fail("No such job", 404);
@@ -599,7 +600,12 @@ export function createApp(opts: AppOptions = {}) {
       if (pathname === "/api/claude/login") {
         const cli = tool("claude");
         if (!cli) return fail("Claude Code's command is not on this Mac: sign in from the Claude app instead", 409);
-        accountOf(cli).login();
+        try {
+          accountOf(cli).login();
+        } catch (error) {
+          log(`Claude's sign-in could not be opened: ${(error as Error).message}`);
+          return fail("The sign-in could not be opened", 409);
+        }
         return json({ ok: true });
       }
       if (pathname === "/api/assistant") {

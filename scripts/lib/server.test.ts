@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } fr
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pretendAccount } from "./assistant";
 import { pretendClip } from "./clip";
 import { pretendDownloads } from "./downloads";
 import { createApp, firstCutNote, isSlug, launcherHtml } from "./server";
@@ -547,5 +548,46 @@ describe("D: the first reel, made inside the welcome card", () => {
 describe("D3: the note in the editor after the first cut", () => {
   test("with no pauses it says the captions are ready, word for word", () => {
     expect(firstCutNote({ pauses: 0, retakes: 0, saved: 0 })).toBe("No pauses found. Your captions are ready.");
+  });
+});
+
+describe("B: connecting an AI on the welcome card", () => {
+  let root: string;
+  let app: ReturnType<typeof createApp>;
+  let tools: Record<string, string | undefined> = {};
+  const call = (path: string, init?: RequestInit) => app.handle(new Request(`http://127.0.0.1:4310${path}`, init));
+  const start = (extra = {}) => createApp({ root, projects: join(root, "Movies"), launch: () => {}, findTool: (c: string) => tools[c], findClaudeApp: () => undefined, ...extra });
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), "reel-ai-"));
+    tools = {};
+    app = start();
+  });
+  afterEach(() => {
+    app.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  test("B5: Check again asks which tools are on this Mac, without loading the page again", async () => {
+    expect(await (await call("/api/tools")).json()).toEqual({ claude: false, codex: false });
+    tools = { codex: "/fake/bin/codex" };
+    expect(await (await call("/api/tools")).json()).toEqual({ claude: false, codex: true });
+  });
+
+  test("B1: with both, the one used last is picked; without that, the first in the list", async () => {
+    tools = { claude: "/fake/bin/claude", codex: "/fake/bin/codex" };
+    const pressed = async () => /data-tool="(\w+)" aria-pressed="true"/.exec(await (await call("/?welcome")).text())?.[1];
+    expect(await pressed()).toBe("claude");
+    await Bun.write(join(root, ".reelseasy.json"), JSON.stringify({ assistant: "codex", asked: true }));
+    expect(await pressed()).toBe("codex");
+  });
+
+  test("B3: a sign-in that cannot be opened is refused, and the reason goes to the log", async () => {
+    const logged: string[] = [];
+    tools = { claude: "/fake/bin/claude" };
+    app.close();
+    app = start({ claudeAccount: () => pretendAccount({ fail: "no-login" }), log: (l: string) => logged.push(l) });
+    const res = await call("/api/claude/login", { method: "POST", body: "{}", headers: { "X-Reel-Editor": "1" } });
+    expect(res.status).toBe(409);
+    expect(logged.join("\n")).toContain("could not be opened");
   });
 });

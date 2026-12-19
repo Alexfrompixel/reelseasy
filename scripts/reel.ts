@@ -9,7 +9,7 @@
  *   bun scripts/reel.ts save   <slug>
  *   bun scripts/reel.ts layout <slug>
  *   bun scripts/reel.ts list
- *   bun scripts/reel.ts serve  [--port 4310] [--pretend-download [case]] [--pretend-clip case] [--pretend-no-ai] [--pretend-signed-out]
+ *   bun scripts/reel.ts serve  [--port 4310] [--pretend-download [case]] [--pretend-clip case] [--pretend-no-ai] [--pretend-signed-out [case]]
  *   bun scripts/reel.ts sounds [--force]
  *
  * ingest  transcribes a clip, prepares its working copy and writes a starter edit.json
@@ -33,7 +33,8 @@
  *         --pretend-no-ai acts as if neither Claude nor Codex were on this Mac,
  *         to try what someone new sees. --pretend-signed-out acts as if Claude Code
  *         were signed out: "Sign in to Claude" opens nothing, and a few seconds
- *         later counts as signed in
+ *         later counts as signed in. With no-login the sign-in cannot be opened;
+ *         with slow Claude Code never answers
  * sounds  makes the sounds this repository may not hand out itself, from the
  *         originals inside HyperFrames. Runs by itself after "bun install".
  */
@@ -182,6 +183,9 @@ ${r.size.width}x${r.size.height}, ${r.codec}${r.audio ? " + " + r.audio : ", NO 
     const { PRETEND_CASES } = await import("./lib/downloads");
     const fail = PRETEND_CASES.find((c) => c === how);
     if (how && !fail) throw new Error(`--pretend-download takes nothing or one of: ${PRETEND_CASES.join(", ")}`);
+    const { PRETEND_SIGN_IN } = await import("./lib/assistant");
+    const signIn = PRETEND_SIGN_IN.find((c) => c === text(options["pretend-signed-out"]));
+    if (text(options["pretend-signed-out"]) && !signIn) throw new Error(`--pretend-signed-out takes nothing or one of: ${PRETEND_SIGN_IN.join(", ")}`);
     const { PRETEND_CLIPS, pretendClip } = await import("./lib/clip");
     const clip = PRETEND_CLIPS.find((c) => c === text(options["pretend-clip"]));
     if (options["pretend-clip"] && !clip) throw new Error(`--pretend-clip takes one of: ${PRETEND_CLIPS.join(", ")}`);
@@ -190,7 +194,7 @@ ${r.size.width}x${r.size.height}, ${r.codec}${r.audio ? " + " + r.audio : ", NO 
       log: (line) => console.log(line),
       downloads: options["pretend-download"] ? pretendDownloads(fail ? { fail } : { file: join(ROOT, ".reelseasy", "pretend-download.json") }) : undefined,
       ...(options["pretend-no-ai"] ? { findClaudeApp: () => undefined, findTool: () => undefined } : {}),
-      ...(options["pretend-signed-out"] ? { claudeAccount: () => pretendAccount() } : {}),
+      ...(options["pretend-signed-out"] ? { claudeAccount: () => pretendAccount({ fail: signIn }) } : {}),
       ...(clip ? pretendClip(clip) : {}),
     });
     console.log(`ReelsEasy is running at ${server.url} (this Mac only). Ctrl-C stops it.`);

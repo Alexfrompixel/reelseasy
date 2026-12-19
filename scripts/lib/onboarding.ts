@@ -49,6 +49,8 @@ export const MESSAGES = {
   V9: { title: "Getting your video from iCloud", text: "[PERCENT]%", second: "Cancel" },
   V9offline: { title: "Your video is still in iCloud", text: "Connect to the internet to download it.", main: "Try again" },
   V5: { title: "No speech found", text: "Choose a video where someone is talking.", main: "Choose another video" },
+  B3: { title: "Sign in to [TOOL] first", text: "Open [TOOL], sign in, then come back here.", main: "Try again", second: "Not now" },
+  B4: { title: "Couldn’t connect to [TOOL]", text: "Check that [TOOL] opens on this Mac, then try again.", main: "Try again", second: "Not now" },
   D2: { title: "Your reel couldn’t be made", text: "Your original video hasn’t changed. Try again or choose another one.", main: "Try again", second: "Choose another video" },
 } satisfies Record<string, { title: string; text: string; main?: string; second?: string }>;
 
@@ -202,7 +204,7 @@ function downloadStep(cancel: boolean): string {
 
 const CHAT_LABEL = "A chat. Someone asks: in my reel, zoom in on built and add a VHS filter. ReelsEasy answers that both are on the timeline.";
 
-function aiStep(tools: Record<AssistantId, boolean>): string {
+function aiStep(tools: Record<AssistantId, boolean>, last?: string): string {
   const ids = Object.keys(ASSISTANTS) as AssistantId[];
   const text = `<h1 id="h-ai" tabindex="-1">Edit by asking</h1>`;
   if (!ids.some((id) => tools[id]))
@@ -220,19 +222,21 @@ function aiStep(tools: Record<AssistantId, boolean>): string {
       chat,
       CHAT_LABEL,
     );
-  const chosen = tools.claude ? "claude" : "codex";
+  // B1: the one used last, if it is still here; else the first one in the list that is.
+  const chosen = ids.find((id) => id === last && tools[id]) ?? ids.find((id) => tools[id])!;
   return section(
     "ai",
     false,
     `${text}
       <p class="lead">Type what you want to change in Claude Code or Codex, and it edits your reel. This step is optional.</p>
-      <div class="tools">${ids.map((id) => `<button class="tool" data-tool="${id}" aria-pressed="${id === chosen}"><strong>${ASSISTANTS[id].name}</strong><span>${tools[id] ? "On this Mac" : "Not installed"}</span></button>`).join("")}</div>
+      <div class="tools" data-normal>${ids.map((id) => `<button class="tool" data-tool="${id}" aria-pressed="${id === chosen}"><strong>${ASSISTANTS[id].name}</strong><span>${tools[id] ? "On this Mac" : "Not installed"}</span></button>`).join("")}</div>
       <p class="small" role="status" data-ai-line></p>
-      <div class="end"><div class="actions">
+      <div class="end"><div class="actions" data-normal>
         <button class="primary" data-connect>Connect</button>
         <button class="quiet" data-recheck hidden>Check again</button>
         <button class="quiet" data-none>Not now</button>
-      </div></div>`,
+      </div>
+      <div class="actions" data-msg-actions hidden></div></div>`,
     chat,
     CHAT_LABEL,
   );
@@ -269,8 +273,8 @@ const doneStep = section(
   drop,
 );
 
-export function onboardingHtml(view: { tools: Record<AssistantId, boolean>; downloads?: DownloadView; cancel?: boolean }): string {
-  const { tools, downloads, cancel = false } = view;
+export function onboardingHtml(view: { tools: Record<AssistantId, boolean>; last?: string; downloads?: DownloadView; cancel?: boolean }): string {
+  const { tools, last, downloads, cancel = false } = view;
   const steps = onboardingSteps(downloads);
   return `<!doctype html>
 <html lang="en">
@@ -414,7 +418,7 @@ export function onboardingHtml(view: { tools: Record<AssistantId, boolean>; down
   <div class="card" role="dialog" aria-modal="true" aria-labelledby="h-welcome">
     ${welcomeStep(downloads)}
     ${downloads ? downloadStep(cancel) : ""}
-    ${aiStep(tools)}
+    ${aiStep(tools, last)}
     ${doneStep}
     ${makingStep}
   </div>
@@ -464,7 +468,7 @@ export function onboardingHtml(view: { tools: Record<AssistantId, boolean>; down
       b.textContent = label;
       box.append(b);
     });
-    $("[data-normal]", s).hidden = true;
+    all("[data-normal]", s).forEach((n) => (n.hidden = true));
     box.hidden = false;
     if (s.closest("section") === sectionOf(at)) h.focus();
   }
@@ -475,7 +479,7 @@ export function onboardingHtml(view: { tools: Record<AssistantId, boolean>; down
     h.innerHTML = h.dataset.was;
     p.textContent = p.dataset.was;
     delete s.dataset.msg;
-    $("[data-normal]", s).hidden = false;
+    all("[data-normal]", s).forEach((n) => (n.hidden = false));
     $("[data-msg-actions]", s).hidden = true;
   }
   // Return on a message's headline runs its main button.
@@ -586,26 +590,51 @@ export function onboardingHtml(view: { tools: Record<AssistantId, boolean>; down
     line(names[id] + "’s page is open in your browser. Once it’s installed, press Check again.");
     $("[data-recheck]").hidden = false;
   }
-  async function connect(button) {
+  // B2: "Connecting…" can't be pressed twice, "Not now" still works, and after 20 s it has failed (B4).
+  let tries = 0;
+  const within = (work, ms) => Promise.race([work, new Promise((_, no) => setTimeout(() => no(new Error("No answer")), ms))]);
+  async function connect() {
     if (!tools[pick]) return getTool(pick);
+    const button = $("[data-connect]");
+    if (button.disabled) return;
+    const attempt = ++tries;
+    const stillHere = () => attempt === tries && at === "ai";
+    unsay("ai");
+    line("");
+    const was = button.textContent;
     button.disabled = true;
-    try {
+    button.textContent = "Connecting…";
+    const result = await within((async () => {
       await post("/api/assistant", { choice: pick, open: false });
-      if (pick !== "claude") return finish(names[pick] + " connected");
+      if (pick !== "claude") return { done: names[pick] + " connected" };
       const c = await fetch("/api/claude").then((r) => r.json());
       // The Claude app signs in by itself; only Claude Code's command can say whether it is.
-      if (c.via === "app") return finish("Claude is ready");
-      if (c.signedIn) return finish("Claude Code connected");
-      if (c.signedIn === null) return finish("Claude Code is ready");
-      await post("/api/claude/login");
-      line("Sign in to Claude in your browser. This screen moves on by itself once you’re signed in.");
-      button.textContent = "Open the sign-in again";
-      waitForSignIn();
-    } catch (problem) {
-      line(problem.message, true);
-    } finally {
-      button.disabled = false;
-    }
+      if (c.via === "app") return { done: "Claude is ready" };
+      if (c.signedIn) return { done: "Claude Code connected" };
+      if (c.signedIn === null) return { done: "Claude Code is ready" };
+      return { signIn: true };
+    })(), 20000).catch(() => ({ failed: true }));
+    button.disabled = false;
+    button.textContent = was;
+    if (!stillHere()) return;
+    if (result.done) return finish(result.done);
+    if (result.failed) return say("ai", "B4", { TOOL: names[pick] }, ["connect", "none"]);
+    // Signed out: Claude's sign-in opens in the browser, and this step moves on by itself once it is done.
+    // B3 only when that sign-in cannot be opened.
+    const opened = await post("/api/claude/login").then(() => true, () => false);
+    if (!stillHere()) return;
+    if (!opened) return say("ai", "B3", { TOOL: names[pick] }, ["connect", "none"]);
+    line("Sign in to Claude in your browser. This screen moves on by itself once you’re signed in.");
+    button.textContent = "Open the sign-in again";
+    waitForSignIn();
+  }
+  // B5: Check again asks quietly. Nothing new: one line, the buttons stay. Found: the AI step again, with it picked.
+  async function recheck() {
+    const found = await fetch("/api/tools").then((r) => r.json(), () => ({}));
+    const now = $("[data-get]") ? Object.keys(names).some((id) => found[id]) : found[pick];
+    if (now) { location.hash = "ai"; return location.reload(); }
+    line("");
+    setTimeout(() => line("Still not found. If you just installed one, open it once, then check again."), 50);
   }
 
   // A video for the first reel: picked, or dropped on the last step. Checked before the cut starts.
@@ -741,9 +770,9 @@ export function onboardingHtml(view: { tools: Record<AssistantId, boolean>; down
     if (d.act === "storage") post("/api/storage").catch(() => {});
     if (d.tool) choose(d.tool);
     if (d.get) getTool(d.get);
-    if ("connect" in d) connect(b);
-    if ("recheck" in d) { location.hash = "ai"; location.reload(); }
-    if ("none" in d) { await post("/api/assistant", { choice: "none" }).catch(() => {}); finish(""); }
+    if ("connect" in d || d.act === "connect") connect();
+    if ("recheck" in d) recheck();
+    if ("none" in d || d.act === "none") { await post("/api/assistant", { choice: "none" }).catch(() => {}); finish(""); }
     if ("skip" in d) leave();
     if ("pick" in d || d.act === "pick") { if (at !== "done") go("done", true); unsay(zone); pickVideo(); }
     if (d.act === "again") startReel(lastPath);

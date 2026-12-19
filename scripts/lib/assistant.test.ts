@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ASSISTANTS, claudeAccount, claudeAppLink, pretendAccount, findClaudeApp, findTool, launcherScript, prepareLauncher, readSettings, writeSettings } from "./assistant";
+import { ASSISTANTS, claudeAccount, claudeAppLink, pretendAccount, findClaudeApp, findTool, launcherScript, prepareLauncher, readSettings, writeSettings, PRETEND_SIGN_IN } from "./assistant";
 
 describe("the assistants ReelsEasy knows how to start", () => {
   test("are Claude Code and Codex, each with its command and where to get it", () => {
@@ -111,5 +111,20 @@ describe("the Claude account", () => {
     expect(await account.status()).toEqual({ signedIn: false });
     now = 3000;
     expect(await account.status()).toEqual({ signedIn: true });
+  });
+});
+
+describe("pretend sign-in problems, to try B3 and B4", () => {
+  test("no-login: the sign-in cannot be opened", async () => {
+    const account = pretendAccount({ fail: "no-login" });
+    expect(() => account.login()).toThrow("Pretend");
+    expect(await account.status()).toEqual({ signedIn: false });
+  });
+  test("slow: Claude Code never answers", async () => {
+    const answer = await Promise.race([pretendAccount({ fail: "slow" }).status(), Bun.sleep(50).then(() => "no answer")]);
+    expect(answer).toBe("no answer");
+  });
+  test("the cases are named for the serve flag", () => {
+    expect(PRETEND_SIGN_IN).toEqual(["no-login", "slow"]);
   });
 });

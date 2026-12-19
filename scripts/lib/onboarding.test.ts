@@ -195,3 +195,25 @@ describe("D: making the first reel", () => {
     expect(js).toContain('tell("edit:" + slug)');
   });
 });
+
+describe("B: connecting an AI", () => {
+  const html = onboardingHtml({ tools: { claude: true, codex: true } });
+  test("B3 and B4 word for word, named after the tool", () => {
+    expect(MESSAGES.B3).toEqual({ title: "Sign in to [TOOL] first", text: "Open [TOOL], sign in, then come back here.", main: "Try again", second: "Not now" });
+    expect(MESSAGES.B4).toEqual({ title: "Couldn’t connect to [TOOL]", text: "Check that [TOOL] opens on this Mac, then try again.", main: "Try again", second: "Not now" });
+    expect(fill(MESSAGES.B4.title, { TOOL: "Claude Code" })).toBe("Couldn’t connect to Claude Code");
+  });
+  test("B1: the one used last is picked, else the first on this Mac", () => {
+    const pressed = (h: string) => /data-tool="(\w+)" aria-pressed="true"/.exec(h)?.[1];
+    expect(pressed(html)).toBe("claude");
+    expect(pressed(onboardingHtml({ tools: { claude: true, codex: true }, last: "codex" }))).toBe("codex");
+    expect(pressed(onboardingHtml({ tools: { claude: false, codex: true }, last: "claude" }))).toBe("codex");
+  });
+  test("B2: Connecting… for at most 20 s; B5 asks without reloading, with its line", () => {
+    const js = script(html);
+    expect(js).toContain('"Connecting…"');
+    expect(js).toContain("20000");
+    expect(js).toContain('"/api/tools"');
+    expect(script(onboardingHtml({ tools: { claude: false, codex: false } }))).toContain("Still not found. If you just installed one, open it once, then check again.");
+  });
+});
