@@ -4,11 +4,12 @@
  * export it. It listens on 127.0.0.1 only. There are no accounts and nothing
  * is sent anywhere.
  */
-import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { createServer } from "node:net";
-import { basename, extname, isAbsolute, join } from "node:path";
-import { slugify } from "./media";
-import { applyReel, firstCutFacts, importClip, ingestClip, listReels, renderReel, ROOT, watchReel, type ReelInfo } from "./pipeline";
+import { basename, dirname, extname, isAbsolute, join } from "node:path";
+import { slugify, type ProbeStream } from "./media";
+import { cloudWatch, FORMATS, isVideoName, problemOf, uploadName } from "./clip";
+import { applyReel, firstCutFacts, importClip, ingestClip, listReels, probe, renderReel, ROOT, watchReel, type ReelInfo } from "./pipeline";
 import { ASSISTANTS, claudeAccount, claudeAppLink, type ClaudeAccount, findClaudeApp, findTool, isAssistant, prepareLauncher, readSettings, writeSettings, type AssistantId, type Settings } from "./assistant";
 import { BRAND, controlsCss, previewTuningJs, studioSkinCss, studioSkinJs, tokensCss } from "./theme";
 import { waiting, type Downloads, type DownloadView } from "./downloads";
@@ -321,6 +322,10 @@ export type AppOptions = {
   claudeAccount?: (cli: string) => ClaudeAccount;
   /** The first-run download of the speech model and renderer. Left out when both came with the setup: then there is no download step. */
   downloads?: Downloads;
+  /** Reads a video's streams before its first cut. Replaced in tests and by --pretend-clip. */
+  probeClip?: (path: string) => Promise<{ video: ProbeStream; audio?: unknown }>;
+  /** Follows videos on their way down from iCloud. Replaced in tests and by --pretend-clip. */
+  cloud?: ReturnType<typeof cloudWatch>;
 };
 
 export function createApp(opts: AppOptions = {}) {
@@ -332,6 +337,12 @@ export function createApp(opts: AppOptions = {}) {
   let account: { cli: string; it: ClaudeAccount } | undefined;
   const accountOf = (cli: string) => (account?.cli === cli ? account.it : (account = { cli, it: (opts.claudeAccount ?? claudeAccount)(cli) }).it);
   const projects = opts.projects ?? projectsDir();
+  const probeClip = opts.probeClip ?? probe;
+  const cloud = opts.cloud ?? cloudWatch();
+  const uploads = join(root, ".reelseasy", "uploads");
+  // Copies of dropped videos are only kept until their reel is made: any left from last time are not needed.
+  rmSync(uploads, { recursive: true, force: true });
+  const dropCopy = (file: string) => file.startsWith(uploads + "/") && rmSync(dirname(file), { recursive: true, force: true });
 
   // Every reel gets a project file: reels made before there were any, or from the command line.
   const told = new Set<string>();
@@ -518,6 +529,15 @@ export function createApp(opts: AppOptions = {}) {
 
       // Only this app's own page sends this header; another website cannot.
       if (req.headers.get("X-Reel-Editor") !== "1") return fail("Not allowed", 403);
+
+      // A video dropped on the page: the page has its bytes but not its place on disk, so it is kept here until its reel is made.
+      if (pathname === "/api/clip/upload") {
+        const name = uploadName(decodeURIComponent(req.headers.get("X-Name") ?? ""));
+        const file = join(uploads, String(Date.now()), name);
+        mkdirSync(dirname(file), { recursive: true });
+        await Bun.write(file, await req.arrayBuffer());
+        return json({ file });
+      }
       const body = (await req.json().catch(() => ({}))) as { slug?: unknown; file?: unknown; choice?: unknown; open?: unknown; path?: unknown; discard?: unknown };
 
       if (pathname === "/api/welcome") {
@@ -532,6 +552,24 @@ export function createApp(opts: AppOptions = {}) {
       if (pathname === "/api/storage") {
         launch("x-apple.systempreferences:com.apple.settings.Storage");
         return json({ ok: true });
+      }
+      // Checked before the first cut starts. A problem has a name; the page has the words.
+      if (pathname === "/api/clip/check" || pathname === "/api/clip/retry") {
+        if (typeof body.file !== "string" || !isAbsolute(body.file) || !existsSync(body.file)) return fail("No such video");
+        const file = body.file;
+        if (pathname === "/api/clip/retry") {
+          cloud.retry(file);
+          return json({ ok: true });
+        }
+        if (!isVideoName(file)) return dropCopy(file), json({ problem: "format", formats: FORMATS });
+        const there = cloud.check(file);
+        if (there.state !== "here") return json({ problem: there.state === "offline" ? "icloud-offline" : "icloud", percent: there.percent });
+        const info = await probeClip(file).catch((error: Error) => (log(`Could not read ${basename(file)}: ${error.message}`), null));
+        if (!info) return dropCopy(file), json({ problem: "format", formats: FORMATS });
+        const problem = problemOf(info);
+        // A wide video may still be used; one with no sound cannot.
+        if (problem === "sound") dropCopy(file);
+        return json(problem ? { problem } : { ok: true });
       }
       if (pathname === "/api/download/cancel") {
         if (!opts.downloads?.cancel) return fail("There is no download to cancel", 404);
@@ -578,7 +616,10 @@ export function createApp(opts: AppOptions = {}) {
         if (!existsSync(path) || !statSync(path).isFile()) return fail(`No such clip: ${basename(body.file)}`);
         if (!VIDEO.has(extname(path).toLowerCase())) return fail("That is not a video file (.mov, .mp4 or .m4v)");
         // A clip picked twice becomes a second reel, never a rewrite of the first one.
-        const result = await ingestClip(path, { root, log, name: uniqueSlug(root, slugify(path)) });
+        const result = await ingestClip(path, { root, log, name: uniqueSlug(root, slugify(path)) }).finally(() => {
+          // A dropped video's copy has done its job once the reel has its own.
+          dropCopy(path);
+        });
         await applyReel(result.slug, { root });
         projectOf(root, result.slug, projects);
         const note = firstCutNote(await firstCutFacts(join(root, "reels", result.slug)));

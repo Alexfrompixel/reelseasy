@@ -8,6 +8,7 @@
  * ReelsEasy brings it back.
  */
 import { ASSISTANTS, type AssistantId } from "./assistant";
+import { FORMATS } from "./clip";
 import { total, type DownloadView } from "./downloads";
 import { BRAND, controlsCss, TOKENS, tokensCss } from "./theme";
 
@@ -41,6 +42,12 @@ export const MESSAGES = {
   A3: { title: "Not enough space on this Mac", text: "The speech model needs [SIZE]. Free up [MISSING SIZE] and try again.", main: "Try again", second: "Open Storage Settings" },
   A4: { title: "The download isn’t available right now", text: "Try again in a few minutes.", main: "Try again", second: "Cancel download" },
   A5: { title: "The download didn’t finish correctly", text: "Please download the speech model again.", main: "Download again" },
+  V2: { title: "ReelsEasy can’t open this file", text: "Choose a video in one of these formats: [FORMATS].", main: "Choose another video" },
+  V3: { title: "One video at a time", text: "Drop the video you want to start with.", main: "Choose a video" },
+  V4: { title: "This video has no sound", text: "ReelsEasy needs to hear speech to cut and caption a video.", main: "Choose another video" },
+  V7: { title: "This video is wide", text: "Reels are upright, so the sides will be cut off.", main: "Use it anyway", second: "Choose another video" },
+  V9: { title: "Getting your video from iCloud", text: "[PERCENT]%", second: "Cancel" },
+  V9offline: { title: "Your video is still in iCloud", text: "Connect to the internet to download it.", main: "Try again" },
 } satisfies Record<string, { title: string; text: string; main?: string; second?: string }>;
 
 /** Puts the values into a message. A value left out is a bug, never brackets on screen. Also runs in the page. */
@@ -131,19 +138,23 @@ const chat = `<div class="shot chat">
       </div>
     </div>`;
 
+// A real drop area (V1 to V9): the messages about a video show inside it.
 const drop = `<div class="shot drop">
-      <div class="drop-top">${pieces([150, 200, 220])}</div>
-      <div class="zone">
-        <div class="cards" aria-hidden="true"><i></i><i></i><b><svg viewBox="0 0 256 256"><path fill="#fff" d="M240,128a15.74,15.74,0,0,1-7.6,13.51L88.32,229.65a16,16,0,0,1-16.2.3A15.86,15.86,0,0,1,64,216.13V39.87a15.86,15.86,0,0,1,8.12-13.82,16,16,0,0,1,16.2.3L232.4,114.49A15.74,15.74,0,0,1,240,128Z"/></svg></b><u>${SEND}</u></div>
-        <strong>Drop your video here</strong>
-        <span>Upright videos with your face in view work best</span>
+      <div class="drop-top" aria-hidden="true">${pieces([150, 200, 220])}</div>
+      <div class="zone" data-zone role="group" aria-labelledby="h-zone">
+        <div class="cards" aria-hidden="true" data-normal><i></i><i></i><b><svg viewBox="0 0 256 256"><path fill="#fff" d="M240,128a15.74,15.74,0,0,1-7.6,13.51L88.32,229.65a16,16,0,0,1-16.2.3A15.86,15.86,0,0,1,64,216.13V39.87a15.86,15.86,0,0,1,8.12-13.82,16,16,0,0,1,16.2.3L232.4,114.49A15.74,15.74,0,0,1,240,128Z"/></svg></b><u>${SEND}</u></div>
+        <h2 id="h-zone" tabindex="-1">Drop your video here</h2>
+        <p class="lead">Upright videos with your face in view work best</p>
+        <div class="actions" data-msg-actions hidden></div>
       </div>
+      <input type="file" accept=".mov,.mp4,.m4v" data-file hidden>
     </div>`;
 
-const section = (id: Step["id"], first: boolean, words: string, picture: string, label: string) =>
+/** A step: words on the left, a picture on the right. A label makes the picture an image; without one it is part of the step. */
+const section = (id: Step["id"], first: boolean, words: string, picture: string, label?: string) =>
   `<section data-step="${id}"${first ? "" : " hidden"}>
     <div class="words"><img class="mark" src="/brand/icon.png" alt="${BRAND}">${words}</div>
-    <div class="picture" role="img" aria-label="${label}">${picture}</div>
+    <div class="picture"${label ? ` role="img" aria-label="${label}"` : ""}>${picture}</div>
   </section>`;
 
 const CHECK = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
@@ -236,10 +247,8 @@ const doneStep = section(
           <button class="primary" data-pick>Choose a video</button>
           <button class="quiet" data-skip>Skip for now</button>
         </div>
-        <p class="small" role="status" data-pick-line></p>
       </div>`,
   drop,
-  "A drop area that says Drop your video here, with a video being added.",
 );
 
 export function onboardingHtml(view: { tools: Record<AssistantId, boolean>; downloads?: DownloadView; cancel?: boolean }): string {
@@ -284,7 +293,7 @@ export function onboardingHtml(view: { tools: Record<AssistantId, boolean>; down
   .actions .quiet.edge:first-child, .actions [hidden] + .quiet.edge { margin-left: -12px; }
   .ok { display: flex; align-items: center; gap: 8px; margin: 0 0 20px; font-size: 15px; line-height: 20px; font-weight: 600; color: #8fe6b8; }
   .ok svg { width: 18px; height: 18px; flex: none; }
-  h1 .warn { display: block; width: 30px; height: 30px; margin-bottom: 12px; color: ${TOKENS.danger}; }
+  h1 .warn, h2 .warn { display: block; width: 30px; height: 30px; margin-bottom: 12px; color: ${TOKENS.danger}; }
 
   .bar { height: 8px; border-radius: 4px; background: #26324c; overflow: hidden; }
   .bar i { display: block; height: 100%; width: 100%; background: var(--accent); transform: scaleX(var(--done, 0)); transform-origin: left; transition: transform 0.5s linear; }
@@ -342,8 +351,16 @@ export function onboardingHtml(view: { tools: Record<AssistantId, boolean>; down
   .drop-top { display: flex; gap: 3px; height: 77px; padding: 10px 14px; background: #0c111c; border-bottom: 1px solid var(--line); }
   .drop-top .pc { height: 56px; }
   .zone { position: absolute; left: 14px; top: 90px; width: 420px; height: 280px; border: 2.5px dashed ${TOKENS.accentHover}; border-radius: 10px; background: #111c33; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; padding-bottom: 22px; text-align: center; }
-  .zone strong { font-size: 30px; line-height: 36px; font-weight: 700; letter-spacing: -0.03em; }
-  .zone > span { margin-top: 4px; font-size: 16px; line-height: 24px; color: #b9c2d4; }
+  .zone h2 { margin: 0; font-size: 30px; line-height: 36px; font-weight: 700; letter-spacing: -0.03em; outline: none; }
+  .zone .lead { margin: 4px 0 0; font-size: 16px; line-height: 24px; color: #b9c2d4; }
+  .zone { transition: background 0.15s, border-color 0.15s; }
+  .zone.over { border-style: solid; border-color: #fff; background: #1d2f57; }
+  .zone[data-msg] { justify-content: center; padding: 20px 32px; }
+  .zone[data-msg] h2 { font-size: 24px; line-height: 30px; text-wrap: balance; }
+  .zone[data-msg] .lead { text-wrap: pretty; }
+  .zone h2 .warn { margin: 0 auto 10px; width: 28px; height: 28px; }
+  .zone .actions { justify-content: center; margin-top: 16px; }
+  .zone[aria-busy="true"] { opacity: 0.6; }
   .cards { position: absolute; left: 108px; top: 18px; width: 200px; height: 160px; }
   .cards i { position: absolute; top: 14px; width: 92px; height: 128px; border-radius: 16px; background: #7a2f5c; left: 22px; transform: rotate(-14deg); }
   .cards i + i { left: 86px; background: #a13a5f; transform: rotate(14deg); }
@@ -356,6 +373,13 @@ export function onboardingHtml(view: { tools: Record<AssistantId, boolean>; down
     .card { max-width: 560px; }
     section { grid-template-columns: minmax(0, 1fr); height: auto; min-height: 480px; }
     .picture { display: none; }
+    /* The last step keeps its drop area: that is where a video's problems are told. */
+    [data-step="done"] .picture { display: block; height: 320px; }
+    [data-step="done"] .shot { left: 16px; right: 16px; top: 16px; bottom: 16px; width: auto; height: auto; }
+    .drop-top { display: none; }
+    .zone { left: 12px; right: 12px; top: 12px; bottom: 12px; width: auto; height: auto; }
+    .zone .cards { display: none; }
+    .zone { justify-content: center; }
   }
   @media (max-width: 560px) {
     .stage { padding: 12px; }
@@ -400,15 +424,17 @@ export function onboardingHtml(view: { tools: Record<AssistantId, boolean>; down
   const WARN = '<svg class="warn" data-warn viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 2.5 20h19L12 3.5Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M12 10v4.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="17.3" r="1.2" fill="currentColor"/></svg>';
   const sectionOf = (id) => $('[data-step="' + id + '"]');
   /** Shows message \`id\` on a step. \`acts\` names what its buttons do: [main, second]. Only refocuses when the message changes. */
-  function say(step, id, values, acts) {
-    const s = sectionOf(step), m = MESSAGES[id], h = $("h1", s), p = $(".lead", s);
-    const key = id + JSON.stringify(values || {});
-    if (s.dataset.msg === key) return;
+  // \`where\` is a step, or an element with its own headline, text and buttons (the drop area).
+  function say(where, id, values, acts) {
+    const s = typeof where === "string" ? sectionOf(where) : where, m = MESSAGES[id], h = $("h1, h2", s), p = $(".lead", s);
+    const fresh = s.dataset.msg !== id;
     if (!s.dataset.msg) { h.dataset.was = h.innerHTML; p.dataset.was = p.textContent; }
-    s.dataset.msg = key;
-    h.innerHTML = WARN;
-    h.append(fill(m.title, values || {}));
-    p.textContent = fill(m.text, values || {});
+    s.dataset.msg = id;
+    const title = fill(m.title, values || {}), text = fill(m.text, values || {});
+    if (h.textContent !== title) { h.innerHTML = WARN; h.append(title); }
+    p.textContent = text;
+    // A number going up (iCloud, A2) changes the text only: focus and buttons stay where they are.
+    if (!fresh) return;
     const box = $("[data-msg-actions]", s);
     box.innerHTML = "";
     [[m.main, acts[0], "primary"], [m.second, acts[1], "quiet"]].forEach(([label, act, kind]) => {
@@ -421,12 +447,12 @@ export function onboardingHtml(view: { tools: Record<AssistantId, boolean>; down
     });
     $("[data-normal]", s).hidden = true;
     box.hidden = false;
-    if (at === step) h.focus();
+    if (s.closest("section") === sectionOf(at)) h.focus();
   }
-  function unsay(step) {
-    const s = sectionOf(step);
+  function unsay(where) {
+    const s = typeof where === "string" ? sectionOf(where) : where;
     if (!s || !s.dataset.msg) return;
-    const h = $("h1", s), p = $(".lead", s);
+    const h = $("h1, h2", s), p = $(".lead", s);
     h.innerHTML = h.dataset.was;
     p.textContent = p.dataset.was;
     delete s.dataset.msg;
@@ -435,8 +461,9 @@ export function onboardingHtml(view: { tools: Record<AssistantId, boolean>; down
   }
   // Return on a message's headline runs its main button.
   document.addEventListener("keydown", (event) => {
-    const s = event.target.closest && event.target.closest("section[data-msg]");
-    if (event.key === "Enter" && s && event.target.tagName === "H1") { event.preventDefault(); $("[data-msg-actions] .primary", s).click(); }
+    const s = event.target.closest && event.target.closest("[data-msg]");
+    const main = s && $("[data-msg-actions] .primary", s);
+    if (event.key === "Enter" && main && /^H[12]$/.test(event.target.tagName)) { event.preventDefault(); main.click(); }
   });
 
   // The download: its step follows it. Problems before anything came show on the welcome, the rest on the download.
@@ -562,6 +589,81 @@ export function onboardingHtml(view: { tools: Record<AssistantId, boolean>; down
     }
   }
 
+  // A video for the first reel: picked, or dropped on the last step. Checked before the cut starts.
+  const zone = $("[data-zone]"), zoneTitle = $("#h-zone");
+  const isVideo = (name) => /\.(mov|mp4|m4v)$/i.test(name);
+  const FORMATS = ${JSON.stringify(FORMATS)};
+  let current = null, depth = 0;
+  const hasFiles = (event) => event.dataTransfer && [...event.dataTransfer.types].includes("Files");
+  // Never let the window open a dropped file in place of the page.
+  document.addEventListener("dragover", (event) => { if (hasFiles(event)) event.preventDefault(); });
+  document.addEventListener("dragenter", (event) => {
+    if (!hasFiles(event) || at !== "done" || depth++) return;
+    unsay(zone);
+    current = null;
+    zone.classList.add("over");
+    zoneTitle.dataset.idle = zoneTitle.textContent;
+    zoneTitle.textContent = "Drop to start";
+  });
+  const unhover = () => {
+    depth = 0;
+    zone.classList.remove("over");
+    if (zoneTitle.dataset.idle) zoneTitle.textContent = zoneTitle.dataset.idle;
+  };
+  document.addEventListener("dragleave", (event) => { if (depth && --depth === 0) unhover(); });
+  document.addEventListener("drop", (event) => {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    unhover();
+    if (at === "done") dropped([...event.dataTransfer.files]);
+  });
+  async function dropped(files) {
+    if (!files.length) return;
+    if (files.length > 1) return say(zone, "V3", {}, ["pick"]);
+    const file = files[0];
+    if (!isVideo(file.name)) return say(zone, "V2", { FORMATS }, ["pick"]);
+    zone.setAttribute("aria-busy", "true");
+    const sent = await fetch("/api/clip/upload", { method: "POST", headers: { "X-Reel-Editor": "1", "X-Name": encodeURIComponent(file.name) }, body: file })
+      .then((r) => (r.ok ? r.json() : null), () => null);
+    zone.removeAttribute("aria-busy");
+    if (!sent) return say(zone, "V2", { FORMATS }, ["pick"]);
+    checkClip(sent.file);
+  }
+  async function checkClip(path) {
+    current = path;
+    const r = await post("/api/clip/check", { file: path }).catch(() => null);
+    if (current !== path) return;
+    if (!r || r.problem === "format") return say(zone, "V2", { FORMATS }, ["pick"]);
+    if (r.ok) return startReel(path);
+    if (r.problem === "sound") return say(zone, "V4", {}, ["pick"]);
+    if (r.problem === "wide") return say(zone, "V7", {}, ["use", "pick"]);
+    if (r.problem === "icloud-offline") return say(zone, "V9offline", {}, ["cloud-retry"]);
+    if (r.problem === "icloud") {
+      say(zone, "V9", { PERCENT: String(r.percent) }, [null, "stop"]);
+      setTimeout(() => current === path && checkClip(path), 1000);
+    }
+  }
+  const app = () => window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.reelseasy;
+  // The app opens the Mac's own file picker and hands back the path; a browser uses its own. Closing it does nothing (V10).
+  function pickVideo() {
+    if (app()) app().postMessage("pick");
+    else $("[data-file]").click();
+  }
+  window.reelseasyPicked = (path) => { unsay(zone); checkClip(path); };
+  $("[data-file]").addEventListener("change", (event) => {
+    const files = [...event.target.files];
+    event.target.value = "";
+    unsay(zone);
+    dropped(files);
+  });
+  async function startReel(path) {
+    current = null;
+    await post("/api/welcome").catch(() => {});
+    if (app()) return app().postMessage("ingest:" + path);
+    await post("/api/ingest", { file: path }).catch(() => {});
+    location.href = "/";
+  }
+
   async function leave() { await post("/api/welcome").catch(() => {}); location.href = "/"; }
 
   document.addEventListener("click", async (event) => {
@@ -578,12 +680,10 @@ export function onboardingHtml(view: { tools: Record<AssistantId, boolean>; down
     if ("recheck" in d) { location.hash = "ai"; location.reload(); }
     if ("none" in d) { await post("/api/assistant", { choice: "none" }).catch(() => {}); finish(""); }
     if ("skip" in d) leave();
-    if ("pick" in d) {
-      const app = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.reelseasy;
-      if (!app) { $("[data-pick-line]").textContent = "Choosing a video works in the ${BRAND} app window."; return; }
-      await post("/api/welcome");
-      app.postMessage("new");
-    }
+    if ("pick" in d || d.act === "pick") { unsay(zone); pickVideo(); }
+    if (d.act === "use") startReel(current);
+    if (d.act === "stop") { current = null; unsay(zone); zoneTitle.focus(); }
+    if (d.act === "cloud-retry") { const path = current; await post("/api/clip/retry", { file: path }).catch(() => {}); checkClip(path); }
   });
 
   // A reload (or the app's Reload button) stays on the same step; a running download shows its own.

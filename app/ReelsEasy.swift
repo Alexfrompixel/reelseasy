@@ -297,6 +297,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         }
     }
 
+    /// The welcome's "Choose a video": the Mac's own picker, showing only the formats the app reads.
+    /// The page checks the video it gets back; closing the picker does nothing.
+    func pickVideo() {
+        let panel = NSOpenPanel()
+        panel.message = "Choose a video"
+        panel.prompt = "Choose"
+        panel.allowedContentTypes = [UTType.quickTimeMovie, UTType.mpeg4Movie, UTType("com.apple.m4v-video")].compactMap { $0 }
+        panel.beginSheetModal(for: window) { answer in
+            guard answer == .OK, let path = panel.url?.path,
+                  let data = try? JSONSerialization.data(withJSONObject: [path]),
+                  let list = String(data: data, encoding: .utf8) else { return }
+            self.web.evaluateJavaScript("window.reelseasyPicked && window.reelseasyPicked(\(list)[0])")
+        }
+    }
+
     @objc func openDocument() {
         let panel = NSOpenPanel()
         panel.message = "Open a ReelsEasy project"
@@ -335,9 +350,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        // Only the app's own page may pick or start a reel.
+        guard message.frameInfo.isMainFrame, web.url?.port == port else { return }
         switch message.body as? String {
         case "new": newReel()
         case "open": openDocument()
+        case "pick": pickVideo()
+        case let text? where text.hasPrefix("ingest:"): ingest(String(text.dropFirst("ingest:".count)))
         default: break
         }
     }

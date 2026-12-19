@@ -1,7 +1,8 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pretendClip } from "./clip";
 import { pretendDownloads } from "./downloads";
 import { createApp, firstCutNote, isSlug, launcherHtml } from "./server";
 
@@ -388,5 +389,76 @@ describe("the first launch", () => {
     now = 3000;
     expect((await post("/api/download/cancel", {}, {})).status).toBe(403);
     expect(await (await post("/api/download/cancel")).json()).toMatchObject({ state: "idle" });
+  });
+});
+
+describe("V: a video picked or dropped on the last welcome step", () => {
+  let root: string;
+  let app: ReturnType<typeof createApp>;
+  const call = (path: string, init?: RequestInit) => app.handle(new Request(`http://127.0.0.1:4310${path}`, init));
+  const post = (path: string, body: unknown = {}, headers: Record<string, string> = { "X-Reel-Editor": "1" }) =>
+    call(path, { method: "POST", body: JSON.stringify(body), headers });
+  const check = async (file: string) => (await (await post("/api/clip/check", { file })).json()) as Record<string, unknown>;
+  const start = (extra = {}) => createApp({ root, projects: join(root, "Movies"), launch: () => {}, findTool: () => undefined, findClaudeApp: () => undefined, ...extra });
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), "reel-clip-"));
+    app = start();
+  });
+  afterEach(() => {
+    app.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  test("a dropped file is kept under .reelseasy, by its own name, only from the app's page", async () => {
+    const send = (headers: Record<string, string>) => call("/api/clip/upload", { method: "POST", body: "video bytes", headers });
+    expect((await send({ "X-Name": "a.mov" })).status).toBe(403);
+    const { file } = (await (await send({ "X-Reel-Editor": "1", "X-Name": encodeURIComponent("../My clip.mov") })).json()) as { file: string };
+    expect(file.startsWith(join(root, ".reelseasy", "uploads"))).toBe(true);
+    expect(file.endsWith("/My clip.mov")).toBe(true);
+    expect(await Bun.file(file).text()).toBe("video bytes");
+    // One that cannot be used is not kept, and none are left from last time.
+    expect(await (await post("/api/clip/check", { file })).json()).toMatchObject({ problem: "format" });
+    expect(existsSync(file)).toBe(false);
+    const { file: other } = (await (await send({ "X-Reel-Editor": "1", "X-Name": "b.mov" })).json()) as { file: string };
+    app.close();
+    app = start();
+    expect(existsSync(other)).toBe(false);
+  });
+
+  test("V2, V4, V7: says what is wrong with a video, or that it is fine", async () => {
+    const file = join(root, "a.mov");
+    await Bun.write(file, "x");
+    await Bun.write(join(root, "notes.txt"), "x");
+    expect(await check(join(root, "notes.txt"))).toEqual({ problem: "format", formats: "MOV, MP4, M4V" });
+    for (const [probe, answer] of [
+      [async () => { throw new Error("unreadable"); }, { problem: "format", formats: "MOV, MP4, M4V" }],
+      [async () => ({ video: { width: 1080, height: 1920 } }), { problem: "sound" }],
+      [async () => ({ video: { width: 1920, height: 1080 }, audio: {} }), { problem: "wide" }],
+      [async () => ({ video: { width: 1080, height: 1920 }, audio: {} }), { ok: true }],
+    ] as const) {
+      app.close();
+      app = start({ probeClip: probe });
+      expect(await check(file)).toEqual(answer);
+    }
+    expect((await post("/api/clip/check", { file: "a.mov" })).status).toBe(400);
+    expect((await post("/api/clip/check", { file: join(root, "gone.mov") })).status).toBe(400);
+  });
+
+  test("V9: a video still in iCloud is fetched, with how far it got, and Try again asks again", async () => {
+    let t = 0;
+    const file = join(root, "a.mov");
+    await Bun.write(file, "x");
+    app.close();
+    app = start({ ...pretendClip("icloud-offline", () => t), probeClip: async () => ({ video: { width: 1080, height: 1920 }, audio: {} }) });
+    expect(await check(file)).toEqual({ problem: "icloud", percent: 0 });
+    t = 3000;
+    expect(await check(file)).toEqual({ problem: "icloud", percent: 30 });
+    t = 9000;
+    expect(await check(file)).toEqual({ problem: "icloud-offline", percent: 30 });
+    expect((await post("/api/clip/retry", { file })).status).toBe(200);
+    t = 20_000;
+    await check(file);
+    t = 29_000;
+    expect(await check(file)).toEqual({ ok: true });
   });
 });

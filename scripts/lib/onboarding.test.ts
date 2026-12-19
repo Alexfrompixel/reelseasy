@@ -148,3 +148,33 @@ describe("A: download problems", () => {
     expect(script(onboardingHtml({ tools: claudeOnly, downloads }))).toContain("const canCancel = false");
   });
 });
+
+describe("V: choosing a video", () => {
+  const html = onboardingHtml({ tools: claudeOnly });
+
+  test("every video message is word for word, with its buttons", () => {
+    expect(MESSAGES.V2).toMatchObject({ title: "ReelsEasy can’t open this file", text: "Choose a video in one of these formats: [FORMATS].", main: "Choose another video" });
+    expect(MESSAGES.V3).toMatchObject({ title: "One video at a time", text: "Drop the video you want to start with.", main: "Choose a video" });
+    expect(MESSAGES.V4).toMatchObject({ title: "This video has no sound", text: "ReelsEasy needs to hear speech to cut and caption a video.", main: "Choose another video" });
+    expect(MESSAGES.V7).toMatchObject({ title: "This video is wide", text: "Reels are upright, so the sides will be cut off.", main: "Use it anyway", second: "Choose another video" });
+    expect(MESSAGES.V9).toEqual({ title: "Getting your video from iCloud", text: "[PERCENT]%", second: "Cancel" });
+    expect(MESSAGES.V9offline).toMatchObject({ title: "Your video is still in iCloud", text: "Connect to the internet to download it.", main: "Try again" });
+    expect(fill(MESSAGES.V2.text, { FORMATS: "MOV, MP4, M4V" })).toBe("Choose a video in one of these formats: MOV, MP4, M4V.");
+  });
+
+  test("V1: the drop area is a real one, part of the step and not a picture of it", () => {
+    expect(html).toContain('data-zone role="group" aria-labelledby="h-zone"');
+    expect(html).toMatch(/<section data-step="done"[\s\S]*?<div class="picture">/);
+    expect(html).toContain('"Drop to start"');
+    expect(html).toContain('"/api/clip/upload"');
+    expect(html).toContain('"/api/clip/check"');
+  });
+
+  test("V3 before anything is sent; the Mac's own picker in the app; nothing on a closed picker", () => {
+    const js = script(html);
+    expect(js.indexOf('"V3"')).toBeLessThan(js.indexOf('"/api/clip/upload"'));
+    expect(js).toContain('postMessage("pick")');
+    expect(js).toContain("window.reelseasyPicked");
+    expect(js).toContain('postMessage("ingest:" + path)');
+  });
+});
