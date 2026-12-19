@@ -141,7 +141,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             if alreadyRunning { self.serverIsUp(); return }
             let process = Process()
             process.executableURL = URL(fileURLWithPath: bunPath)
-            process.arguments = ["\(projectRoot)/scripts/reel.ts", "serve", "--port", String(port)]
+            process.arguments = ["\(projectRoot)/scripts/reel.ts", "serve", "--port", String(port)] + self.serverArguments
             process.currentDirectoryURL = URL(fileURLWithPath: projectRoot)
             var env = ProcessInfo.processInfo.environment
             // ffmpeg, node and bun live in Homebrew's folder, which apps do not get by default.
@@ -179,7 +179,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
     func serverIsUp() {
         ready = true
-        if waitingClips.isEmpty { goHome() } else {
+        if let page = pageAfterStart {
+            pageAfterStart = nil
+            web.load(URLRequest(url: URL(string: page, relativeTo: home)!))
+        } else if waitingClips.isEmpty { goHome() } else {
             let clips = waitingClips
             waitingClips = []
             clips.forEach(openFile)
@@ -213,7 +216,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         }.resume()
     }
 
+    func get(_ path: String, done: @escaping ([String: Any]?) -> Void) {
+        URLSession.shared.dataTask(with: home.appendingPathComponent(path)) { data, response, _ in
+            let ok = (response as? HTTPURLResponse)?.statusCode == 200
+            let json = ok ? data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } : nil
+            DispatchQueue.main.async { done(json) }
+        }.resume()
+    }
+
+    /// A clip from the Dock, File > New Reel or Open With. Without the speech model it can't be cut: E1 says so.
     func ingest(_ path: String) {
+        get("api/download") { view in
+            if let state = view?["state"] as? String, state != "done" {
+                self.web.load(URLRequest(url: URL(string: "?missing-model", relativeTo: home)!))
+            } else {
+                self.cut(path)
+            }
+        }
+    }
+
+    func cut(_ path: String) {
         let name = (path as NSString).lastPathComponent
         show(message: "Making the first cut of \(name)", detail: "Transcribing it, taking out the pauses and adding captions. This takes up to a minute, then the editor opens.", busy: true)
         post("api/ingest", ["file": path]) { result, problem in
@@ -519,6 +541,82 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         return item
     }
 
+    // MARK: Debug menu
+
+    /// Only when the app runs from a git checkout of the project, never in a packaged app.
+    var isDevelopment: Bool { FileManager.default.fileExists(atPath: projectRoot + "/.git") }
+    /// Extra arguments for the server, set from the Debug menu to pretend a problem.
+    var serverArguments: [String] = []
+    /// A page to show once the server has started again.
+    var pageAfterStart: String?
+
+    /// Every welcome screen, and every problem it can show, without having the problem.
+    func debugMenu() -> NSMenuItem {
+        func entry(_ title: String, page: String = "?welcome", args: [String]? = nil) -> NSMenuItem {
+            let item = NSMenuItem(title: title, action: #selector(debugAction(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = ["page": page, "args": args as Any]
+            return item
+        }
+        func group(_ title: String, _ items: [NSMenuItem]) -> NSMenuItem {
+            let holder = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            let menu = NSMenu(title: title)
+            items.forEach(menu.addItem)
+            holder.submenu = menu
+            return holder
+        }
+        let downloads = ["offline-start", "offline", "space-start", "space", "server", "damaged", "slow"]
+        let videos = ["format", "sound", "wide", "icloud", "icloud-offline", "nospeech", "fail"]
+        return group("Debug", [
+            entry("Welcome From the Start"),
+            entry("Welcome: Edit by Asking", page: "?welcome#ai"),
+            entry("Welcome: Choose a Video", page: "?welcome#done"),
+            entry("Speech Model Missing", page: "?missing-model"),
+            .separator(),
+            entry("Restart Server Normally", args: []),
+            group("Restart Pretending a Download", [entry("First Run", args: ["--pretend-download"])] + downloads.map { entry($0, args: ["--pretend-download", $0]) }),
+            group("Restart Pretending a Video", videos.map { entry($0, page: "?welcome#done", args: ["--pretend-clip", $0]) }),
+            group("Restart Pretending an AI", [
+                entry("Signed Out", page: "?welcome#ai", args: ["--pretend-signed-out"]),
+                entry("Sign-In Can't Open", page: "?welcome#ai", args: ["--pretend-signed-out", "no-login"]),
+                entry("No Answer", page: "?welcome#ai", args: ["--pretend-signed-out", "slow"]),
+                entry("No AI Installed", page: "?welcome#ai", args: ["--pretend-no-ai"]),
+            ]),
+        ])
+    }
+
+    @objc func debugAction(_ sender: NSMenuItem) {
+        guard let info = sender.representedObject as? [String: Any], let page = info["page"] as? String else { return }
+        guard let args = info["args"] as? [String] else {
+            leaveProject { ok in if ok { self.web.load(URLRequest(url: URL(string: page, relativeTo: home)!)) } }
+            return
+        }
+        guard let running = server else {
+            tell("The server on port \(port) was not started by this app. Stop it, then try again.")
+            return
+        }
+        leaveProject { ok in
+            guard ok else { return }
+            self.serverArguments = args
+            self.pageAfterStart = page
+            self.ready = false
+            running.terminationHandler = { _ in
+                DispatchQueue.main.async {
+                    self.server = nil
+                    self.waitForPortFree(attempt: 0)
+                }
+            }
+            running.terminate()
+        }
+    }
+
+    func waitForPortFree(attempt: Int) {
+        ping { up in
+            if !up || attempt > 30 { self.startServer(); return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { self.waitForPortFree(attempt: attempt + 1) }
+        }
+    }
+
     func buildMenu() {
         let main = NSMenu()
         func add(_ title: String, _ items: [NSMenuItem]) {
@@ -566,6 +664,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         add("Help", [
             item("Welcome to ReelsEasy", #selector(showWelcome), "", target: self),
         ])
+        if isDevelopment { main.addItem(debugMenu()) }
         NSApp.helpMenu = main.items.last?.submenu
         NSApp.mainMenu = main
     }

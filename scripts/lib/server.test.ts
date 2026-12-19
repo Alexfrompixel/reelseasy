@@ -591,3 +591,63 @@ describe("B: connecting an AI on the welcome card", () => {
     expect(logged.join("\n")).toContain("could not be opened");
   });
 });
+
+describe("E: opening the app again", () => {
+  let root: string;
+  let now = 0;
+  let app: ReturnType<typeof createApp>;
+  const call = (path: string, init?: RequestInit) => app.handle(new Request(`http://127.0.0.1:4310${path}`, init));
+  const post = (path: string, body: unknown = {}) => call(path, { method: "POST", body: JSON.stringify(body), headers: { "X-Reel-Editor": "1" } });
+  const page = async (path = "/") => (await call(path)).text();
+  const opensAt = async (path = "/") => /const resume = "(\w*)"/.exec(await page(path))?.[1];
+  const start = (extra = {}) => createApp({ root, projects: join(root, "Movies"), launch: () => {}, findTool: () => undefined, findClaudeApp: () => undefined, ...extra });
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), "reel-again-"));
+    now = 0;
+    app = start();
+  });
+  afterEach(() => {
+    app.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  test("closed on C1 opens C1; closed on C3 or C4 opens C4", async () => {
+    expect(await opensAt()).toBe("");
+    expect((await post("/api/welcome/step", { step: "ai" })).status).toBe(200);
+    app.close();
+    app = start();
+    expect(await opensAt()).toBe("ai");
+    // Help > Welcome always starts at the beginning.
+    expect(await opensAt("/?welcome")).toBe("");
+    expect((await post("/api/welcome/step", { step: "elsewhere" })).status).toBe(400);
+  });
+
+  test("a finished download means C3 was reached: it opens on C4", async () => {
+    app.close();
+    const downloads = pretendDownloads({ seconds: 10, now: () => now });
+    app = start({ downloads });
+    expect(await opensAt()).toBe("");
+    downloads.start();
+    now = 10_000;
+    expect(await opensAt()).toBe("ai");
+  });
+
+  test("closed on C5 or after Skip: the start screen", async () => {
+    await post("/api/assistant", { choice: "none" });
+    expect(await page()).not.toContain('data-step="welcome"');
+    await post("/api/welcome");
+    expect(await page()).not.toContain('data-step="welcome"');
+  });
+
+  test("E1: the speech model missing, as a card over the start screen, word for word", async () => {
+    app.close();
+    app = start({ downloads: pretendDownloads({ seconds: 10, now: () => now }) });
+    const html = await page("/?missing-model");
+    expect(html).toContain('<iframe class="behind" src="/?start"');
+    expect(html).toContain("The speech model is missing");
+    expect(html).toContain("ReelsEasy needs it to cut and caption your videos.");
+    expect(html).toMatch(/<button class="primary" data-download>Download speech model<\/button>/);
+    expect(html).toMatch(/<button class="quiet" data-later>Not now<\/button>/);
+    expect(html).toContain("data-warn");
+  });
+});

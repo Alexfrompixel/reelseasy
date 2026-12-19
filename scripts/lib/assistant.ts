@@ -18,7 +18,8 @@ export const ASSISTANTS: Record<AssistantId, { name: string; label: string; comm
 export const isAssistant = (value: unknown): value is AssistantId => value === "claude" || value === "codex";
 
 /** `asked` is set once the user has answered the first-launch question, whatever the answer; `welcomed` once the first-launch steps are finished or skipped. */
-export type Settings = { welcomed?: boolean; asked?: boolean; assistant?: AssistantId | "none" };
+/** `step`: how far the first launch got, so it opens there again after a quit. */
+export type Settings = { welcomed?: boolean; asked?: boolean; assistant?: AssistantId | "none"; step?: "ai" };
 
 const settingsFile = (root: string) => join(root, ".reelseasy.json");
 

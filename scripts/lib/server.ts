@@ -13,7 +13,7 @@ import { applyReel, firstCutFacts, importClip, ingestClip, listReels, probe, ren
 import { ASSISTANTS, claudeAccount, claudeAppLink, type ClaudeAccount, findClaudeApp, findTool, isAssistant, prepareLauncher, readSettings, writeSettings, type AssistantId, type Settings } from "./assistant";
 import { BRAND, controlsCss, previewTuningJs, studioSkinCss, studioSkinJs, tokensCss } from "./theme";
 import { waiting, type Downloads, type DownloadView } from "./downloads";
-import { downloadJs, onboardingHtml, size } from "./onboarding";
+import { downloadJs, missingModelHtml, onboardingHtml, size } from "./onboarding";
 import { EXTENSION, isDirty, listProjects, nameOf, openProject, projectOf, projectsDir, revertProject, saveProject, saveProjectAs, uniqueSlug } from "./document";
 
 const VIDEO = new Set([".mov", ".mp4", ".m4v"]);
@@ -500,7 +500,10 @@ export function createApp(opts: AppOptions = {}) {
         const params = new URL(req.url).searchParams;
         const welcome = !params.has("start") && (first || params.has("welcome"));
         const downloads = opts.downloads?.view();
-        return new Response(welcome ? onboardingHtml({ tools: ai.tools, last: ai.assistant, downloads, cancel: Boolean(opts.downloads?.cancel) }) : launcherHtml(reels, ai, downloads, changes(reels)), {
+        // Opened again after a quit: where it was (E). Reaching C3 means the download is done.
+        const resume = !params.has("welcome") && (readSettings(root).step === "ai" || downloads?.state === "done") ? "ai" : undefined;
+        if (params.has("missing-model")) return new Response(missingModelHtml(), { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
+        return new Response(welcome ? onboardingHtml({ tools: ai.tools, last: ai.assistant, downloads, cancel: Boolean(opts.downloads?.cancel), resume }) : launcherHtml(reels, ai, downloads, changes(reels)), {
           headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
         });
       }
@@ -557,8 +560,13 @@ export function createApp(opts: AppOptions = {}) {
         await Bun.write(file, await req.arrayBuffer());
         return json({ file });
       }
-      const body = (await req.json().catch(() => ({}))) as { slug?: unknown; file?: unknown; choice?: unknown; open?: unknown; path?: unknown; discard?: unknown };
+      const body = (await req.json().catch(() => ({}))) as { slug?: unknown; file?: unknown; choice?: unknown; open?: unknown; path?: unknown; discard?: unknown; step?: unknown; job?: unknown };
 
+      if (pathname === "/api/welcome/step") {
+        if (body.step !== "ai") return fail("No such step");
+        writeSettings(root, { ...readSettings(root), step: "ai" });
+        return json({ ok: true });
+      }
       if (pathname === "/api/welcome") {
         writeSettings(root, { ...readSettings(root), welcomed: true });
         return json({ ok: true });

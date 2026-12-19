@@ -155,11 +155,14 @@ const drop = `<div class="shot drop">
     </div>`;
 
 /** A step: words on the left, a picture on the right. A label makes the picture an image; without one it is part of the step. */
-const section = (id: Step["id"], first: boolean, words: string, picture: string, label?: string) =>
+const section = (id: Step["id"] | "making", first: boolean, words: string, picture: string, label?: string) =>
   `<section data-step="${id}"${first ? "" : " hidden"}>
     <div class="words"><img class="mark" src="/brand/icon.png" alt="${BRAND}">${words}</div>
     <div class="picture"${label ? ` role="img" aria-label="${label}"` : ""}>${picture}</div>
   </section>`;
+
+/** The warning sign next to a message's headline: never colour alone. Same line style as the other icons. */
+const WARN_SVG = `<svg class="warn" data-warn viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 2.5 20h19L12 3.5Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M12 10v4.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="17.3" r="1.2" fill="currentColor"/></svg>`;
 
 const CHECK = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
@@ -273,10 +276,8 @@ const doneStep = section(
   drop,
 );
 
-export function onboardingHtml(view: { tools: Record<AssistantId, boolean>; last?: string; downloads?: DownloadView; cancel?: boolean }): string {
-  const { tools, last, downloads, cancel = false } = view;
-  const steps = onboardingSteps(downloads);
-  return `<!doctype html>
+/** The page head both cards share: the card over the dimmed start screen, and its pictures. */
+const cardHead = () => `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
@@ -411,7 +412,12 @@ export function onboardingHtml(view: { tools: Record<AssistantId, boolean>; last
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
 </head>
-<body>
+`;
+
+export function onboardingHtml(view: { tools: Record<AssistantId, boolean>; last?: string; downloads?: DownloadView; cancel?: boolean; resume?: "ai" }): string {
+  const { tools, last, downloads, cancel = false, resume } = view;
+  const steps = onboardingSteps(downloads);
+  return `${cardHead()}<body>
 <iframe class="behind" src="/?start" title="" aria-hidden="true" inert tabindex="-1"></iframe>
 <div class="scrim" aria-hidden="true"></div>
 <div class="stage">
@@ -433,6 +439,7 @@ export function onboardingHtml(view: { tools: Record<AssistantId, boolean>; last
   let at = "welcome";
 
   function go(id, focus) {
+    if (id === "ai" && at !== "ai") post("/api/welcome/step", { step: "ai" }).catch(() => {});
     at = id;
     all("section").forEach((s) => (s.hidden = s.dataset.step !== id));
     $(".card").setAttribute("aria-labelledby", "h-" + id);
@@ -444,7 +451,7 @@ export function onboardingHtml(view: { tools: Record<AssistantId, boolean>; last
   const MESSAGES = ${JSON.stringify(MESSAGES)};
   const fill = ${fill.toString()};
   const canCancel = ${cancel};
-  const WARN = '<svg class="warn" data-warn viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 2.5 20h19L12 3.5Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M12 10v4.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="17.3" r="1.2" fill="currentColor"/></svg>';
+  const WARN = ${JSON.stringify(WARN_SVG)};
   const sectionOf = (id) => $('[data-step="' + id + '"]');
   /** Shows message \`id\` on a step. \`acts\` names what its buttons do: [main, second]. Only refocuses when the message changes. */
   // \`where\` is a step, or an element with its own headline, text and buttons (the drop area).
@@ -784,11 +791,53 @@ export function onboardingHtml(view: { tools: Record<AssistantId, boolean>; last
 
   // A reload (or the app's Reload button) stays on the same step; a running download shows its own.
   const hash = location.hash.slice(1);
-  go(steps.includes(hash) && hash !== "download" ? hash : "welcome");
+  // Opened again after a quit: the AI step if it was reached, else the start (E).
+  const resume = "${resume ?? ""}";
+  go(steps.includes(hash) && hash !== "download" ? hash : resume || "welcome");
   // A download that is running, or stopped with a message, picks up where it is (A8: after the app was closed, it carries on).
   if (steps.includes("download")) fetch("/api/download").then((r) => r.json()).then((view) => {
     if (view.state === "downloading" || view.state === "failed") follow();
   }, () => {});
+</script>
+</body>
+</html>
+`;
+}
+
+/**
+ * E1: a video came in while the speech model is missing (deleted after the first
+ * run). A card over the start screen; the download then shows on the start screen.
+ */
+export function missingModelHtml(): string {
+  return `${cardHead()}<body>
+<iframe class="behind" src="/?start" title="" aria-hidden="true" inert tabindex="-1"></iframe>
+<div class="scrim" aria-hidden="true"></div>
+<div class="stage">
+  <div class="card" role="dialog" aria-modal="true" aria-labelledby="h-missing">
+    ${section(
+      "welcome",
+      true,
+      `<h1 id="h-missing" tabindex="-1">${WARN_SVG}The speech model is missing</h1>
+      <p class="lead">${BRAND} needs it to cut and caption your videos.</p>
+      <div class="end"><div class="actions">
+        <button class="primary" data-download>Download speech model</button>
+        <button class="quiet" data-later>Not now</button>
+      </div></div>`,
+      timeline(),
+      "The ReelsEasy timeline, with a video cut into pieces and its captions on the row below.",
+    )}
+  </div>
+</div>
+<script>
+  const h = document.getElementById("h-missing");
+  h.focus();
+  h.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); document.querySelector("[data-download]").click(); } });
+  document.addEventListener("click", async (event) => {
+    const b = event.target.closest("button");
+    if (!b) return;
+    if ("download" in b.dataset) await fetch("/api/download", { method: "POST", headers: { "X-Reel-Editor": "1" } }).catch(() => {});
+    location.href = "/";
+  });
 </script>
 </body>
 </html>
