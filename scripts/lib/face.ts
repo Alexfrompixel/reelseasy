@@ -86,9 +86,11 @@ async function helper(root: string): Promise<string> {
 }
 
 /** Find the face in a video at the given moments (seconds). */
-export async function findFace(root: string, video: string, times: number[]): Promise<Face | undefined> {
+export async function findFace(root: string, video: string, times: number[], signal?: AbortSignal): Promise<Face | undefined> {
   const run = Bun.spawn([await helper(root), video, ...times.map((t) => t.toFixed(2))], { stdout: "pipe", stderr: "pipe" });
-  const out = await new Response(run.stdout).text();
+  const stop = () => run.kill();
+  signal?.addEventListener("abort", stop);
+  const out = await new Response(run.stdout).text().finally(() => signal?.removeEventListener("abort", stop));
   if ((await run.exited) !== 0) throw new Error(`The face finder failed: ${(await new Response(run.stderr).text()).trim()}`);
   return faceFrom(JSON.parse(out) as (Face | null)[]);
 }

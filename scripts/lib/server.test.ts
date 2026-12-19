@@ -1,10 +1,12 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pretendAccount } from "./assistant";
 import { pretendClip } from "./clip";
 import { pretendDownloads } from "./downloads";
+import { NoSpeechError } from "./pipeline";
+import { listProjects, projectOf } from "./document";
 import { createApp, firstCutNote, isSlug, launcherHtml } from "./server";
 
 describe("isSlug", () => {
@@ -474,11 +476,18 @@ describe("D: the first reel, made inside the welcome card", () => {
   let finish: (words: number) => void;
   let failWith: (error: Error) => void;
   let stage: (s: "pauses" | "words" | "copy" | "layout") => void;
+  let progress: (s: "pauses" | "words" | "copy" | "layout", fraction: number) => void;
+  let given: Parameters<NonNullable<Ingest>>[1];
   const ingest: Ingest = (_clip, opts) =>
     new Promise((resolve, reject) => {
-      stage = (s) => opts!.stage!(s);
+      given = opts;
+      stage = (s) => (opts!.stage!(s), opts!.progress!(s, 0, 30));
+      progress = (s, fraction) => opts!.progress!(s, fraction, 30);
+      opts!.signal?.addEventListener("abort", () => reject(new Error("aborted")));
       finish = (words) => {
+        if (opts!.signal?.aborted) return;
         mkdirSync(join(root, "reels", opts!.name!), { recursive: true });
+        writeFileSync(join(root, "reels", opts!.name!, "edit.json"), "{}");
         resolve({ slug: opts!.name!, words });
       };
       failWith = reject;
@@ -490,7 +499,7 @@ describe("D: the first reel, made inside the welcome card", () => {
     clip = join(root, "My clip.mov");
     await Bun.write(clip, "x");
     logged.length = 0;
-    app = createApp({ root, projects: join(root, "Movies"), launch: () => {}, findTool: () => undefined, findClaudeApp: () => undefined, ingest, log: (l) => logged.push(l) });
+    app = createApp({ root, projects: join(root, "Movies"), launch: () => {}, findTool: () => undefined, findClaudeApp: () => undefined, ingest, apply: async () => {}, log: (l) => logged.push(l) });
   });
   afterEach(() => {
     app.close();
@@ -536,6 +545,71 @@ describe("D: the first reel, made inside the welcome card", () => {
     expect(await job(id)).toMatchObject({ state: "cancelled" });
     expect(existsSync(join(root, "reels", "my-clip"))).toBe(false);
     expect(await Bun.file(clip).text()).toBe("x");
+  });
+
+  test("Making your reel: the step and a real percentage, in the pipeline's order", async () => {
+    const { job: id } = (await (await post("/api/reel/start", { file: clip })).json()) as { job: string };
+    expect(id.length).toBeGreaterThan(20);
+    expect(given?.needSpeech).toBe(true);
+    stage("words");
+    expect(await job(id)).toMatchObject({ stage: "captions", percent: 0 });
+    progress("words", 0.5);
+    const half = (await job(id)).percent as number;
+    expect(half).toBeGreaterThan(0);
+    stage("copy");
+    expect((await job(id)).stage).toBe("pauses");
+    progress("copy", 0.5);
+    progress("words", 1);
+    const later = (await job(id)).percent as number;
+    expect(later).toBeGreaterThan(half);
+    expect((await job(id)).percent).toBe(later);
+    stage("layout");
+    finish(12);
+    await Bun.sleep(5);
+    // 100% only when the editor is on screen.
+    expect(await job(id)).toMatchObject({ state: "done", percent: 99, stage: "opening", slug: "my-clip" });
+  });
+
+  test("no speech is found as soon as the captions are done", async () => {
+    const { job: id } = (await (await post("/api/reel/start", { file: clip })).json()) as { job: string };
+    failWith(new NoSpeechError());
+    await Bun.sleep(5);
+    expect(await job(id)).toMatchObject({ state: "failed", problem: "nospeech" });
+  });
+
+  test("Cancel stops the work at once, not at the end of the step", async () => {
+    const { job: id } = (await (await post("/api/reel/start", { file: clip })).json()) as { job: string };
+    mkdirSync(join(root, "reels", "my-clip"), { recursive: true });
+    await post("/api/reel/cancel", { job: id });
+    expect(given?.signal?.aborted).toBe(true);
+    expect(existsSync(join(root, "reels", "my-clip"))).toBe(false);
+  });
+
+  test("Cancel on the last moment throws away the reel that was just made: no working copy, no file, not in the list", async () => {
+    const { job: id } = (await (await post("/api/reel/start", { file: clip })).json()) as { job: string };
+    finish(12);
+    await Bun.sleep(5);
+    expect(listProjects(root).map((p) => p.slug)).toContain("my-clip");
+    const file = projectOf(root, "my-clip", join(root, "Movies")).path;
+    // The cover over the editor cancels by going back to the start screen.
+    expect((await call(`/?cancel=${id}`)).status).toBe(200);
+    expect(existsSync(join(root, "reels", "my-clip"))).toBe(false);
+    expect(existsSync(file)).toBe(false);
+    expect(listProjects(root).map((p) => p.slug)).not.toContain("my-clip");
+    expect(await Bun.file(clip).text()).toBe("x");
+  });
+
+  test("the start screen ignores a cancel for a job it doesn't know", async () => {
+    expect((await call("/?cancel=nope")).status).toBe(200);
+  });
+
+  test("the screen and the cover over the editor are served", async () => {
+    const page = await call(`/making?file=${encodeURIComponent(clip)}`);
+    expect(page.headers.get("Content-Type")).toContain("text/html");
+    expect(await page.text()).toContain("Making your reel");
+    const wait = await call("/wait.js");
+    expect(wait.headers.get("Content-Type")).toContain("javascript");
+    expect(await wait.text()).toContain("http://127.0.0.1:4310");
   });
 
   test("an unknown job, or a missing video, is refused", async () => {

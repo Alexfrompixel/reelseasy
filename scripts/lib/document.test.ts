@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { changes, isDirty, listProjects, openProject, projectOf, revertProject, saveProject, saveProjectAs, uniqueSlug } from "./document";
+import { changes, forgetProject, isDirty, listProjects, openProject, projectOf, revertProject, saveProject, saveProjectAs, uniqueSlug } from "./document";
 
 let root: string;
 let dir: string;
@@ -134,5 +134,26 @@ describe("project files", () => {
     makeReel("talk");
     expect(uniqueSlug(root, "talk")).toBe("talk-2");
     expect(uniqueSlug(root, "new")).toBe("new");
+  });
+});
+
+describe("a reel cancelled on Making your reel", () => {
+  test("leaves no working copy, no project file and no line in the recents", () => {
+    makeReel("fresh");
+    const { path } = projectOf(root, "fresh", dir);
+    makeReel("other");
+    projectOf(root, "other", dir);
+    forgetProject(root, "fresh");
+    expect(existsSync(reel("fresh"))).toBe(false);
+    expect(existsSync(path)).toBe(false);
+    expect(listProjects(root).map((p) => p.slug)).toEqual(["other"]);
+    expect(existsSync(reel("other"))).toBe(true);
+  });
+
+  test("a reel that was never registered is just its working copy, and a second call does nothing", () => {
+    makeReel("half");
+    forgetProject(root, "half");
+    forgetProject(root, "half");
+    expect(existsSync(reel("half"))).toBe(false);
   });
 });

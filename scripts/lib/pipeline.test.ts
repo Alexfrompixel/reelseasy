@@ -257,3 +257,27 @@ describe("a reel with a second clip, transitions and effects", () => {
     expect(await readDuo("index.html")).toMatch(/<video id="ins-0"[^>]*data-start="2.6"[^>]*data-reel-layer="insert"/);
   });
 });
+
+describe("run: progress and Cancel for the Making your reel screen", () => {
+  test("hands each line to the caller as it comes, and still returns all of it", async () => {
+    const seen: string[] = [];
+    const { stdout } = await run(["printf", "out_time_us=1000\nout_time_us=2000\n"], { out: (l) => seen.push(l) });
+    expect(seen).toEqual(["out_time_us=1000", "out_time_us=2000"]);
+    expect(stdout).toBe("out_time_us=1000\nout_time_us=2000\n");
+  });
+
+  test("a cancelled command is killed at once and run throws", async () => {
+    const stop = new AbortController();
+    const began = Date.now();
+    const running = run(["sleep", "10"], { signal: stop.signal });
+    setTimeout(() => stop.abort(), 50);
+    await expect(running).rejects.toThrow();
+    expect(Date.now() - began).toBeLessThan(2000);
+  });
+
+  test("nothing starts once cancelled", async () => {
+    const stop = new AbortController();
+    stop.abort();
+    await expect(run(["true"], { signal: stop.signal })).rejects.toThrow();
+  });
+});

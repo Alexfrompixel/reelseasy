@@ -9,12 +9,13 @@ import { createServer } from "node:net";
 import { basename, dirname, extname, isAbsolute, join } from "node:path";
 import { slugify, type ProbeStream } from "./media";
 import { cloudWatch, FORMATS, isVideoName, problemOf, uploadName } from "./clip";
-import { applyReel, firstCutFacts, importClip, ingestClip, listReels, probe, renderReel, ROOT, watchReel, type IngestOptions, type IngestStage, type ReelInfo } from "./pipeline";
+import { applyReel, firstCutFacts, importClip, ingestClip, listReels, NoSpeechError, probe, renderReel, ROOT, watchReel, type IngestOptions, type ReelInfo } from "./pipeline";
+import { editorWaitJs, makingHtml, percentAt, stageOf, type MakeStage } from "./making";
 import { ASSISTANTS, claudeAccount, claudeAppLink, type ClaudeAccount, findClaudeApp, findTool, isAssistant, prepareLauncher, readSettings, writeSettings, type AssistantId, type Settings } from "./assistant";
 import { BRAND, controlsCss, previewTuningJs, studioSkinCss, studioSkinJs, tokensCss } from "./theme";
 import { waiting, type Downloads, type DownloadView } from "./downloads";
 import { downloadJs, missingModelHtml, onboardingHtml, size } from "./onboarding";
-import { EXTENSION, isDirty, listProjects, nameOf, openProject, projectOf, projectsDir, revertProject, saveProject, saveProjectAs, uniqueSlug } from "./document";
+import { EXTENSION, forgetProject, isDirty, listProjects, nameOf, openProject, projectOf, projectsDir, revertProject, saveProject, saveProjectAs, uniqueSlug } from "./document";
 
 const VIDEO = new Set([".mov", ".mp4", ".m4v"]);
 
@@ -328,17 +329,27 @@ export type AppOptions = {
   cloud?: ReturnType<typeof cloudWatch>;
   /** Makes a reel's first cut. Replaced in tests and by --pretend-clip. */
   ingest?: (clip: string, opts?: IngestOptions) => Promise<{ slug: string; words: number }>;
+  /** Builds a reel's timeline after it was made. Tests leave it out of a pretend reel. */
+  apply?: (slug: string) => Promise<unknown>;
 };
 
-/** The first reel, made while the welcome card shows how far it got. */
-type MakeJob = { state: "running" | "done" | "failed" | "cancelled"; step: "pauses" | "captions"; percent: number; slug?: string; problem?: "nospeech" | "failed" };
-/** About how far the first cut is when each stage starts: transcribing takes the longest. */
-const STAGE: Record<IngestStage, Pick<MakeJob, "step" | "percent">> = {
-  pauses: { step: "pauses", percent: 0 },
-  words: { step: "captions", percent: 15 },
-  copy: { step: "captions", percent: 60 },
-  layout: { step: "captions", percent: 85 },
+/**
+ * A reel being made, for "Making your reel" (`scripts/lib/making.ts`) and the
+ * welcome card. `stage` and `percent` are real (see `percentAt`); `step` is
+ * the welcome card's older pair of names. The percent stops at 99: the last
+ * 1 is the editor coming on screen.
+ */
+type MakeJob = {
+  state: "running" | "done" | "failed" | "cancelled";
+  stage: MakeStage;
+  step: "pauses" | "captions";
+  percent: number;
+  slug?: string;
+  problem?: "nospeech" | "failed";
 };
+type Job = { view: MakeJob; stop: AbortController; name: string; doneAt?: number };
+/** How long after it was made a reel can still be cancelled from the cover over the editor. */
+const CANCEL_LATE = 10 * 60 * 1000;
 
 export function createApp(opts: AppOptions = {}) {
   const root = opts.root ?? ROOT;
@@ -352,7 +363,23 @@ export function createApp(opts: AppOptions = {}) {
   const probeClip = opts.probeClip ?? probe;
   const cloud = opts.cloud ?? cloudWatch();
   const ingest = opts.ingest ?? ingestClip;
-  const jobs = new Map<string, MakeJob>();
+  const apply = opts.apply ?? ((slug: string) => applyReel(slug, { root }));
+  const jobs = new Map<string, Job>();
+  /** Cancel: stop the work at once, or throw away the reel it just made. The video itself is never touched. */
+  function cancelJob(id: string) {
+    const job = jobs.get(id);
+    if (!job) return undefined;
+    if (job.view.state === "running") {
+      job.view.state = "cancelled";
+      job.stop.abort();
+      rmSync(join(root, "reels", job.name), { recursive: true, force: true });
+    } else if (job.view.state === "done" && job.doneAt && Date.now() - job.doneAt < CANCEL_LATE) {
+      closeEditor(job.name);
+      forgetProject(root, job.name);
+      job.view.state = "cancelled";
+    }
+    return job.view;
+  }
   const uploads = join(root, ".reelseasy", "uploads");
   // Copies of dropped videos are only kept until their reel is made: any left from last time are not needed.
   rmSync(uploads, { recursive: true, force: true });
@@ -490,6 +517,9 @@ export function createApp(opts: AppOptions = {}) {
     const { pathname } = new URL(req.url);
     try {
       if (req.method === "GET" && pathname === "/") {
+        // The cover over the editor cancels a reel on its last moment by coming back here.
+        const cancelled = new URL(req.url).searchParams.get("cancel");
+        if (cancelled) cancelJob(cancelled);
         adopt();
         const reels = await cards();
         const ai = assistantView();
@@ -513,7 +543,13 @@ export function createApp(opts: AppOptions = {}) {
       if (req.method === "GET" && pathname === "/api/tools") return json(assistantView().tools);
       if (req.method === "GET" && pathname === "/api/reel/job") {
         const job = jobs.get(new URL(req.url).searchParams.get("id") ?? "");
-        return job ? json(job) : fail("No such job", 404);
+        return job ? json(job.view) : fail("No such job", 404);
+      }
+      if (req.method === "GET" && pathname === "/making") {
+        return new Response(makingHtml(new URL(req.url).searchParams.get("file") ?? ""), { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
+      }
+      if (req.method === "GET" && pathname === "/wait.js") {
+        return new Response(editorWaitJs(new URL(req.url).origin), { headers: { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-store" } });
       }
       if (req.method === "GET" && pathname === "/api/changes") {
         adopt();
@@ -642,38 +678,55 @@ export function createApp(opts: AppOptions = {}) {
         return fail(`${BRAND} is still missing its speech model and video renderer. Finish the download on the start screen first.`, 409);
       }
 
-      // The first reel: started here, followed with /api/reel/job, and opened by the page when it is done.
+      // A new reel: started here, followed with /api/reel/job, and opened by the page when it is done.
       if (pathname === "/api/reel/cancel") {
-        const job = jobs.get(String(body.job));
-        if (!job) return fail("No such job", 404);
-        if (job.state === "running") job.state = "cancelled";
-        return json(job);
+        const view = cancelJob(String(body.job));
+        return view ? json(view) : fail("No such job", 404);
       }
       if (pathname === "/api/reel/start") {
         if (typeof body.file !== "string" || !isAbsolute(body.file) || !existsSync(body.file) || !isVideoName(body.file)) return fail("No such video");
         const path = body.file;
-        const id = String(jobs.size + 1);
-        const job: MakeJob = { state: "running", ...STAGE.pauses };
-        jobs.set(id, job);
+        // Random, because the cover over the editor cancels by its address.
+        const id = crypto.randomUUID();
         const name = uniqueSlug(root, slugify(path));
+        const job: Job = { view: { state: "running", stage: "captions", step: "pauses", percent: 0 }, stop: new AbortController(), name };
+        const view = job.view;
+        jobs.set(id, job);
         const throwAway = () => rmSync(join(root, "reels", name), { recursive: true, force: true });
-        ingest(path, { root, log, name, stage: (stage) => void (job.state === "running" && Object.assign(job, STAGE[stage])) })
+        const running = () => view.state === "running";
+        ingest(path, {
+          root,
+          log,
+          name,
+          signal: job.stop.signal,
+          needSpeech: true,
+          stage: (stage) => void (running() && (view.step = stage === "pauses" ? "pauses" : "captions")),
+          progress: (stage, fraction, duration) => {
+            if (!running()) return;
+            view.stage = stageOf(stage);
+            view.percent = Math.max(view.percent, percentAt(duration, stage, fraction));
+          },
+        })
           .then(async (result) => {
-            if (job.state === "cancelled") return throwAway();
-            if (!result.words) return void (throwAway(), Object.assign(job, { state: "failed", problem: "nospeech" }));
-            await applyReel(result.slug, { root });
+            if (!running()) return throwAway();
+            if (!result.words) return void (throwAway(), Object.assign(view, { state: "failed", problem: "nospeech" }));
+            await apply(result.slug);
             projectOf(root, result.slug, projects);
             const note = firstCutNote(await firstCutFacts(join(root, "reels", result.slug)));
             if (note) notes.set(result.slug, { text: note, at: Date.now() });
-            Object.assign(job, { state: "done", percent: 100, slug: result.slug });
+            if (!running()) return void forgetProject(root, result.slug);
+            job.doneAt = Date.now();
+            Object.assign(view, { state: "done", stage: "opening", percent: 99, slug: result.slug });
           })
           .catch((error: Error) => {
-            log(`The first reel could not be made from ${basename(path)}: ${error.message}`);
             throwAway();
-            if (job.state === "running") Object.assign(job, { state: "failed", problem: "failed" });
+            if (!running()) return;
+            if (error instanceof NoSpeechError) return void Object.assign(view, { state: "failed", problem: "nospeech" });
+            log(`The reel could not be made from ${basename(path)}: ${error.message}`);
+            Object.assign(view, { state: "failed", problem: "failed" });
           })
           // A dropped video's copy stays only for Try again.
-          .finally(() => (job.problem === "failed" ? undefined : dropCopy(path)));
+          .finally(() => (view.problem === "failed" ? undefined : dropCopy(path)));
         return json({ job: id });
       }
 

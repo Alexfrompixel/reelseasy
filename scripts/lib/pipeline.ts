@@ -64,22 +64,52 @@ export function placeByFace(edit: Edit, face: Face | undefined): string {
 }
 
 /** Find the face in a reel's working copy, over the given kept ranges. */
-export async function reelFace(root: string, dir: string, keeps: Range[], log: (line: string) => void): Promise<Face | undefined> {
-  return findFace(root, join(dir, "assets", "source.mp4"), sampleTimes(keeps)).catch((error: Error) => {
+export async function reelFace(root: string, dir: string, keeps: Range[], log: (line: string) => void, signal?: AbortSignal): Promise<Face | undefined> {
+  return findFace(root, join(dir, "assets", "source.mp4"), sampleTimes(keeps), signal).catch((error: Error) => {
     log(`Face layout skipped: ${error.message}`);
     return undefined;
   });
 }
 
-export async function run(cmd: string[], opts: { cwd?: string; quiet?: boolean } = {}) {
+/** All of a stream as text, handing each line to `line` as it comes. */
+async function lines(stream: ReadableStream<Uint8Array>, line?: (text: string) => void) {
+  if (!line) return new Response(stream).text();
+  const decoder = new TextDecoder();
+  let all = "", rest = "";
+  for await (const chunk of stream) {
+    const text = decoder.decode(chunk, { stream: true });
+    all += text;
+    const parts = (rest + text).split("\n");
+    rest = parts.pop()!;
+    parts.forEach(line);
+  }
+  if (rest) line(rest);
+  return all;
+}
+
+export type RunOptions = {
+  cwd?: string;
+  quiet?: boolean;
+  /** Stops the command: it is killed and `run` throws. */
+  signal?: AbortSignal;
+  /** Each line of its output and of its errors, as they come, for progress. */
+  out?: (line: string) => void;
+  err?: (line: string) => void;
+};
+
+export async function run(cmd: string[], opts: RunOptions = {}) {
+  opts.signal?.throwIfAborted();
   // HyperFrames reports usage to its maker unless told not to. Nothing here leaves this Mac.
   const env = { ...process.env, HYPERFRAMES_NO_TELEMETRY: "1", DO_NOT_TRACK: "1" };
   const proc = Bun.spawn(cmd, { cwd: opts.cwd, env, stdout: "pipe", stderr: "pipe" });
+  const stop = () => proc.kill();
+  opts.signal?.addEventListener("abort", stop);
   const [stdout, stderr, code] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
+    lines(proc.stdout, opts.out),
+    lines(proc.stderr, opts.err),
     proc.exited,
-  ]);
+  ]).finally(() => opts.signal?.removeEventListener("abort", stop));
+  opts.signal?.throwIfAborted();
   if (code !== 0 && !opts.quiet) {
     throw new Error(`${basename(cmd[0]!)} failed (exit ${code}):\n${(stderr || stdout).trim().slice(-2000)}`);
   }
@@ -346,8 +376,8 @@ async function toSdr(source: string, size: Size, out: string) {
 }
 
 /** Loudness of a file as ffmpeg measures it, or undefined when it has no measurable sound. */
-async function measureLoudness(file: string) {
-  const out = await run(["ffmpeg", "-hide_banner", "-i", file, "-vn", "-af", "loudnorm=print_format=json", "-f", "null", "-"]);
+async function measureLoudness(file: string, signal?: AbortSignal) {
+  const out = await run(["ffmpeg", "-hide_banner", "-i", file, "-vn", "-af", "loudnorm=print_format=json", "-f", "null", "-"], { signal });
   const stats = out.stderr.match(/\{[^{}]*"input_i"[^{}]*\}/)?.[0];
   if (!stats) return undefined;
   const json = JSON.parse(stats) as { input_i: string; input_tp: string };
@@ -360,17 +390,19 @@ async function measureLoudness(file: string) {
  * is quiet with loud peaks, so a limiter holds the peaks; limiting costs a
  * little loudness, which up to two more passes make up for.
  */
-async function levelInto(raw: string, out: string): Promise<Level> {
+async function levelInto(raw: string, out: string, signal?: AbortSignal, passed?: (pass: number) => void): Promise<Level> {
   const level = async (plan: Level) =>
     run([
       "ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", raw,
       "-c:v", "copy", "-af", levelFilter(plan), "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", out,
-    ]);
-  const before = await measureLoudness(raw);
+    ], { signal });
+  const before = await measureLoudness(raw, signal);
+  passed?.(1);
   let plan = before ? levelGain(before.integrated, before.truePeak) : { gain: 0, limit: false };
   await level(plan);
+  passed?.(2);
   for (let pass = 0; plan.limit && pass < 2; pass++) {
-    const after = await measureLoudness(out);
+    const after = await measureLoudness(out, signal);
     const short = after ? TARGET_LUFS - after.integrated : 0;
     if (!Number.isFinite(short) || short <= 0.5) break;
     plan = { gain: Math.round((plan.gain + Math.min(short, 3)) * 10) / 10, limit: true };
@@ -379,9 +411,10 @@ async function levelInto(raw: string, out: string): Promise<Level> {
   return plan;
 }
 
-async function detectSilences(file: string, duration: number) {
+async function detectSilences(file: string, duration: number, signal?: AbortSignal) {
   const detect = await run(
     ["ffmpeg", "-hide_banner", "-i", file, "-vn", "-af", "silencedetect=noise=-35dB:d=0.25", "-f", "null", "-"],
+    { signal },
   );
   return parseSilences(detect.stderr, duration);
 }
@@ -394,14 +427,19 @@ type SpeechOptions = { language?: string; engine?: string; model?: string };
  * is the fallback for other languages: engine "whisper", model "large-v3",
  * plus a language. `dir` is where the transcript file is written.
  */
-async function transcribe(root: string, source: string, dir: string, silences: [number, number][], duration: number, opts: SpeechOptions) {
+async function transcribe(root: string, source: string, dir: string, silences: [number, number][], duration: number, opts: SpeechOptions & { signal?: AbortSignal; through?: (seconds: number) => void }) {
   const engine = opts.engine ?? "parakeet";
   const cmd = [hyperframes(root), "transcribe", source, "--dir", dir, "--engine", engine, "--json"];
   if (engine === "whisper") {
     cmd.push("--model", opts.model ?? (!opts.language || opts.language === "en" ? "small.en" : "large-v3"));
   }
   if (opts.language) cmd.push("--language", opts.language);
-  const result = JSON.parse((await run(cmd)).stdout.trim().split("\n").pop()!) as { transcriptPath: string };
+  // With --json the speech model says on its errors how far it got: {"type":"words", …, "through": 55.05}, about once a minute of video.
+  const err = (line: string) => {
+    const through = line.startsWith("{") ? Number((line.match(/"through":\s*([\d.]+)/) ?? [])[1]) : NaN;
+    if (Number.isFinite(through)) opts.through?.(through);
+  };
+  const result = JSON.parse((await run(cmd, { signal: opts.signal, err })).stdout.trim().split("\n").pop()!) as { transcriptPath: string };
   return snapWordsToSpeech(wordsFromWhisper(await readJson(result.transcriptPath)), silences, duration);
 }
 
@@ -414,7 +452,24 @@ export type IngestOptions = {
   log?: (line: string) => void;
   /** Told as each stage starts, for a progress screen: finding the pauses, the words, the working copy, the layout. */
   stage?: (stage: IngestStage) => void;
+  /**
+   * How far a stage got, from 0 to 1, with the clip's length in seconds. Real
+   * progress where there is any: the words about once a minute of video, the
+   * working copy by the seconds written. The pauses and the layout say only 0.
+   */
+  progress?: (stage: IngestStage, fraction: number, duration: number) => void;
+  /** Stops the work: the running command is killed and the promise rejects. */
+  signal?: AbortSignal;
+  /** Stop after the words when nobody talks, with `NoSpeechError`, instead of making a reel with no words. */
+  needSpeech?: boolean;
 };
+
+/** A clip where nobody talks. */
+export class NoSpeechError extends Error {
+  constructor() {
+    super("No speech found in this clip");
+  }
+}
 
 export type IngestStage = "pauses" | "words" | "copy" | "layout";
 
@@ -431,9 +486,15 @@ export async function ingestClip(clip: string, opts: IngestOptions = {}) {
   mkdirSync(join(dir, "assets"), { recursive: true });
   mkdirSync(work, { recursive: true });
 
+  const signal = opts.signal;
   const info = await probe(source);
   const size = displaySize(info.video);
   if (!info.audio) throw new Error("This clip has no sound, so there is nothing to transcribe or cut on.");
+  const at = (stage: IngestStage, fraction = 0) => {
+    signal?.throwIfAborted();
+    if (fraction === 0) opts.stage?.(stage);
+    opts.progress?.(stage, fraction, info.duration);
+  };
 
   let picture = source;
   if (isHdr(info.video)) {
@@ -453,23 +514,33 @@ export async function ingestClip(clip: string, opts: IngestOptions = {}) {
   );
   await Bun.write(join(dir, "meta.json"), pretty({ id: slug, name: slug, createdAt: new Date().toISOString() }));
 
-  opts.stage?.("pauses");
-  const silences = await detectSilences(source, info.duration);
+  at("pauses");
+  const silences = await detectSilences(source, info.duration, signal);
   await Bun.write(join(work, "silences.json"), pretty(silences));
 
-  opts.stage?.("words");
+  at("words");
   log(`Transcribing with ${opts.engine ?? "parakeet"}…`);
-  const words = await transcribe(root, source, dir, silences, info.duration, opts);
+  const words = await transcribe(root, source, dir, silences, info.duration, {
+    ...opts,
+    signal,
+    through: (seconds) => at("words", Math.min(1, seconds / info.duration)),
+  });
+  if (opts.needSpeech && !words.length) throw new NoSpeechError();
   await Bun.write(join(work, "words.json"), pretty(words));
 
   // The working copy: the whole clip, uncut. Every piece on the timeline plays from it.
-  opts.stage?.("copy");
+  at("copy");
   log("Preparing the working copy…");
   const working = join(dir, "assets", "source.mp4");
   const raw = join(work, "source-raw.mp4");
   const target = targetSize(size);
-  await run(["ffmpeg", ...normaliseArgs({ source: picture, output: raw, size: target })]);
-  const plan = await levelInto(raw, working);
+  // Converting the picture is most of this stage; ffmpeg says how many seconds it has written.
+  const written = (line: string) => {
+    const us = Number(line.match(/^out_time_us=(\d+)/)?.[1]);
+    if (Number.isFinite(us) && info.duration > 0) at("copy", Math.min(0.85, (us / 1e6 / info.duration) * 0.85));
+  };
+  await run(["ffmpeg", "-progress", "pipe:1", "-nostats", ...normaliseArgs({ source: picture, output: raw, size: target })], { signal, out: written });
+  const plan = await levelInto(raw, working, signal, (pass) => at("copy", pass === 1 ? 0.9 : 0.97));
   const gain = plan.gain;
   await Bun.file(raw).delete();
   const length = (await probe(working)).duration;
@@ -488,8 +559,9 @@ export async function ingestClip(clip: string, opts: IngestOptions = {}) {
       emojis: [],
       sounds: [],
     };
-    opts.stage?.("layout");
-    log(placeByFace(edit, await reelFace(root, dir, keeps, log)));
+    at("layout");
+    log(placeByFace(edit, await reelFace(root, dir, keeps, log, signal)));
+    signal?.throwIfAborted();
     await Bun.write(editPath, pretty(edit));
   }
 

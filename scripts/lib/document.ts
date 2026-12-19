@@ -42,6 +42,19 @@ function remember(root: string, slug: string, path: string): Project {
   return project;
 }
 
+/**
+ * Throw away a reel that was only just made: its working copy, the project
+ * file made for it, and its line in the recents. Only for a reel cancelled on
+ * "Making your reel", which nobody has opened or saved yet.
+ */
+export function forgetProject(root: string, slug: string) {
+  rmSync(working(root, slug), { recursive: true, force: true });
+  const known = readStore(root).find((p) => p.slug === slug);
+  if (!known) return;
+  rmSync(known.path, { recursive: true, force: true });
+  writeStore(root, readStore(root).filter((p) => p.slug !== slug));
+}
+
 /** Recent project files, newest first, leaving out ones that were moved or deleted. */
 export const listProjects = (root: string) =>
   readStore(root)
