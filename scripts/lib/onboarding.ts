@@ -146,7 +146,7 @@ const chat = `<div class="shot chat">
 const drop = `<div class="shot drop">
       <div class="drop-top" aria-hidden="true">${pieces([150, 200, 220])}</div>
       <div class="zone" data-zone role="group" aria-labelledby="h-zone">
-        <div class="cards" aria-hidden="true" data-normal><i></i><i></i><b><svg viewBox="0 0 256 256"><path fill="#fff" d="M240,128a15.74,15.74,0,0,1-7.6,13.51L88.32,229.65a16,16,0,0,1-16.2.3A15.86,15.86,0,0,1,64,216.13V39.87a15.86,15.86,0,0,1,8.12-13.82,16,16,0,0,1,16.2.3L232.4,114.49A15.74,15.74,0,0,1,240,128Z"/></svg></b><u>${SEND}</u></div>
+        <div class="frame" aria-hidden="true" data-normal><svg viewBox="0 0 80 128"><rect x="1.5" y="1.5" width="77" height="125" rx="14"/><path class="arrow" d="M40 30v36M27 54l13 13 13-13"/><path class="line" d="M20 94h40"/><path class="line faint" d="M28 106h24"/></svg></div>
         <h2 id="h-zone" tabindex="-1">Drop your video here</h2>
         <p class="lead">Upright videos with your face in view work best</p>
         <div class="actions" data-msg-actions hidden></div>
@@ -384,13 +384,12 @@ const cardHead = () => `<!doctype html>
   .zone h2 .warn { margin: 0 auto 10px; width: 28px; height: 28px; }
   .zone .actions { justify-content: center; margin-top: 16px; }
   .zone[aria-busy="true"] { opacity: 0.6; }
-  .cards { position: absolute; left: 108px; top: 18px; width: 200px; height: 160px; }
-  .cards i { position: absolute; top: 14px; width: 92px; height: 128px; border-radius: 16px; background: #7a2f5c; left: 22px; transform: rotate(-14deg); }
-  .cards i + i { left: 86px; background: #a13a5f; transform: rotate(14deg); }
-  .cards b { position: absolute; left: 50px; top: 2px; width: 100px; height: 140px; border-radius: 18px; background: linear-gradient(150deg, ${TOKENS.brandFrom}, ${TOKENS.brandTo}); box-shadow: 0 14px 30px rgba(0, 0, 0, 0.45); display: grid; place-items: center; }
-  .cards b svg { width: 48px; height: 48px; }
-  .cards u { position: absolute; left: 76px; top: 110px; width: 48px; height: 48px; border-radius: 50%; border: 4px solid #111c33; background: #fff; color: #1c0714; display: grid; place-items: center; }
-  .cards u svg { width: 22px; height: 22px; }
+  .frame { position: absolute; left: 50%; top: 28px; width: 80px; height: 128px; transform: translateX(-50%); }
+  .frame svg { display: block; width: 100%; height: 100%; fill: none; stroke: ${TOKENS.ink}; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+  .frame .arrow { stroke: ${TOKENS.accentHover}; stroke-width: 3.5; transition: transform 0.15s; }
+  .frame .line { stroke-width: 6; opacity: 0.85; }
+  .frame .faint { opacity: 0.4; }
+  .zone.over .frame .arrow { stroke: #fff; transform: translateY(4px); }
 
   @media (max-width: 960px) {
     .card { max-width: 560px; }
@@ -401,7 +400,7 @@ const cardHead = () => `<!doctype html>
     [data-step="done"] .shot { left: 16px; right: 16px; top: 16px; bottom: 16px; width: auto; height: auto; }
     .drop-top { display: none; }
     .zone { left: 12px; right: 12px; top: 12px; bottom: 12px; width: auto; height: auto; }
-    .zone .cards { display: none; }
+    .zone .frame { display: none; }
     .zone { justify-content: center; }
   }
   @media (max-width: 560px) {
