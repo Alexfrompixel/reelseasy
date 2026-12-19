@@ -9,7 +9,7 @@
  *   bun scripts/reel.ts save   <slug>
  *   bun scripts/reel.ts layout <slug>
  *   bun scripts/reel.ts list
- *   bun scripts/reel.ts serve  [--port 4310] [--pretend-download [offline|space|other]] [--pretend-no-ai] [--pretend-signed-out]
+ *   bun scripts/reel.ts serve  [--port 4310] [--pretend-download [case]] [--pretend-no-ai] [--pretend-signed-out]
  *   bun scripts/reel.ts sounds [--force]
  *
  * ingest  transcribes a clip, prepares its working copy and writes a starter edit.json
@@ -25,7 +25,9 @@
  * save    saves the reel's working copy into its .reelseasy project file
  * serve   runs the local app: reel list, editor and export, on this Mac only.
  *         --pretend-download shows the first-run download screens without downloading
- *         anything; with a reason after it, the download stops half way once.
+ *         anything. Alone, it remembers how far it got in .reelseasy/pretend-download.json,
+ *         so a cancel or a quit half way can be tried. With a case it goes wrong once:
+ *         offline-start, offline, space-start, space, server, damaged or slow.
  *         --pretend-no-ai acts as if neither Claude nor Codex were on this Mac,
  *         to try what someone new sees. --pretend-signed-out acts as if Claude Code
  *         were signed out: "Sign in to Claude" opens nothing, and a few seconds
@@ -39,7 +41,6 @@ import { applyReel, importClip, ingestClip, listReels, placeByFace, reelFace, re
 import { join } from "node:path";
 import type { Edit } from "./lib/edit";
 import { projectOf, saveProject } from "./lib/document";
-import type { DownloadProblem } from "./lib/downloads";
 
 export type Args = { command?: string; targets: string[]; options: Record<string, string | true> };
 
@@ -175,11 +176,14 @@ ${r.size.width}x${r.size.height}, ${r.codec}${r.audio ? " + " + r.audio : ", NO 
     const { startServer } = await import("./lib/server");
     const { pretendDownloads } = await import("./lib/downloads");
     const { pretendAccount } = await import("./lib/assistant");
-    const fail = text(options["pretend-download"]);
+    const how = text(options["pretend-download"]);
+    const { PRETEND_CASES } = await import("./lib/downloads");
+    const fail = PRETEND_CASES.find((c) => c === how);
+    if (how && !fail) throw new Error(`--pretend-download takes nothing or one of: ${PRETEND_CASES.join(", ")}`);
     const server = await startServer({
       port: Number(text(options.port) ?? 4310),
       log: (line) => console.log(line),
-      downloads: options["pretend-download"] ? pretendDownloads({ fail: fail as DownloadProblem | undefined }) : undefined,
+      downloads: options["pretend-download"] ? pretendDownloads(fail ? { fail } : { file: join(ROOT, ".reelseasy", "pretend-download.json") }) : undefined,
       ...(options["pretend-no-ai"] ? { findClaudeApp: () => undefined, findTool: () => undefined } : {}),
       ...(options["pretend-signed-out"] ? { claudeAccount: () => pretendAccount() } : {}),
     });

@@ -529,6 +529,10 @@ export function createApp(opts: AppOptions = {}) {
         opts.downloads.start();
         return json(opts.downloads.view());
       }
+      if (pathname === "/api/storage") {
+        launch("x-apple.systempreferences:com.apple.settings.Storage");
+        return json({ ok: true });
+      }
       if (pathname === "/api/download/cancel") {
         if (!opts.downloads?.cancel) return fail("There is no download to cancel", 404);
         opts.downloads.cancel();

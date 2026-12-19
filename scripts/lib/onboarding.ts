@@ -26,8 +26,30 @@ export function size(bytes: number): string {
 const PROBLEMS = {
   offline: "It stopped because this Mac is offline. Check the connection, then try again.",
   space: "It stopped because the disk is full. Free some space, then try again.",
+  server: "The download isn’t available right now. Try again in a few minutes.",
+  damaged: "The download didn’t finish correctly. Download it again.",
   other: "It stopped before it was finished. Try again.",
 };
+
+/**
+ * Every message on the card, word for word from the edge-case brief
+ * (onboarding-edge-cases.md). [VALUES] are filled in by `fill` before they show.
+ */
+export const MESSAGES = {
+  A1: { title: "You’re offline", text: "Connect to the internet to download the speech model.", main: "Try again" },
+  A2: { title: "The download stopped", text: "Check your internet connection. The download continues from [PERCENT]%.", main: "Try again", second: "Cancel download" },
+  A3: { title: "Not enough space on this Mac", text: "The speech model needs [SIZE]. Free up [MISSING SIZE] and try again.", main: "Try again", second: "Open Storage Settings" },
+  A4: { title: "The download isn’t available right now", text: "Try again in a few minutes.", main: "Try again", second: "Cancel download" },
+  A5: { title: "The download didn’t finish correctly", text: "Please download the speech model again.", main: "Download again" },
+} satisfies Record<string, { title: string; text: string; main?: string; second?: string }>;
+
+/** Puts the values into a message. A value left out is a bug, never brackets on screen. Also runs in the page. */
+export function fill(text: string, values: Record<string, string>): string {
+  return text.replace(/\[([A-Z ]+)\]/g, (_, key: string) => {
+    if (values[key] === undefined) throw new Error("No value for " + key);
+    return values[key];
+  });
+}
 
 /**
  * For any page that shows the download: `post`, `size`, and `watchDownload`,
@@ -128,14 +150,16 @@ const CHECK = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3
 
 function welcomeStep(downloads?: DownloadView): string {
   const download = downloads && downloads.state !== "done";
+  const paused = download && downloads.items.some((item) => item.received > 0);
   return section(
     "welcome",
     true,
     `<h1 id="h-welcome" tabindex="-1">Welcome to ${BRAND}</h1>
-      <p>${BRAND} cuts the pauses and writes the captions in your videos.${download ? " To do that, it needs a speech model. You only download it once." : ""}</p>
+      <p class="lead">${BRAND} cuts the pauses and writes the captions in your videos.${download ? " To do that, it needs a speech model. You only download it once." : ""}</p>
       <div class="end">
         ${download ? `<p class="small">${size(total(downloads))}, with the video renderer. After that it works offline.</p>` : ""}
-        <div class="actions">${download ? `<button class="primary" data-download>Download speech model</button>` : `<button class="primary" data-next="ai">Get started</button>`}</div>
+        <div class="actions" data-normal>${download ? `<button class="primary" data-download>${paused ? "Continue download" : "Download speech model"}</button>` : `<button class="primary" data-next="ai">Get started</button>`}</div>
+        <div class="actions" data-msg-actions hidden></div>
       </div>`,
     timeline(),
     "The ReelsEasy timeline, with a video cut into pieces and its captions on the row below.",
@@ -147,16 +171,16 @@ function downloadStep(cancel: boolean): string {
     "download",
     false,
     `<h1 id="h-download" tabindex="-1" data-dl-title>Downloading the speech model</h1>
-      <p data-dl-text>When it’s done, you’re ready to use ${BRAND}.</p>
+      <p class="lead" data-dl-text>When it’s done, you’re ready to use ${BRAND}.</p>
       <div class="end">
         <div data-progress><div class="bar" role="progressbar" aria-label="Speech model download" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i></i></div>
-          <p class="small" data-dl-line></p></div>
+          <p class="small" data-dl-line></p><p class="small" data-dl-slow hidden>You can use other apps while it downloads.</p></div>
         <p class="ok" role="status" data-complete hidden>${CHECK}Download complete</p>
-        <div class="actions">
+        <div class="actions" data-normal>
           <button class="primary" data-next="ai" hidden>Next</button>
-          <button class="primary" data-retry hidden>Try again</button>
           ${cancel ? `<button class="quiet edge" data-cancel>Cancel download</button>` : ""}
         </div>
+        <div class="actions" data-msg-actions hidden></div>
       </div>`,
     timeline(true),
     "A close look at the timeline. The video is cut into pieces, with the captions on the row below.",
@@ -173,7 +197,7 @@ function aiStep(tools: Record<AssistantId, boolean>): string {
       "ai",
       false,
       `${text}
-      <p>Type what you want to change in Claude Code or Codex, and it edits your reel. You can add one now or later.</p>
+      <p class="lead">Type what you want to change in Claude Code or Codex, and it edits your reel. You can add one now or later.</p>
       <div class="tools">${ids.map((id) => `<button class="tool" data-get="${id}"><strong>${ASSISTANTS[id].name}</strong><span class="link">Get ${ASSISTANTS[id].name}</span></button>`).join("")}</div>
       <p class="small" role="status" data-ai-line></p>
       <div class="end"><div class="actions">
@@ -188,7 +212,7 @@ function aiStep(tools: Record<AssistantId, boolean>): string {
     "ai",
     false,
     `${text}
-      <p>Type what you want to change in Claude Code or Codex, and it edits your reel. This step is optional.</p>
+      <p class="lead">Type what you want to change in Claude Code or Codex, and it edits your reel. This step is optional.</p>
       <div class="tools">${ids.map((id) => `<button class="tool" data-tool="${id}" aria-pressed="${id === chosen}"><strong>${ASSISTANTS[id].name}</strong><span>${tools[id] ? "On this Mac" : "Not installed"}</span></button>`).join("")}</div>
       <p class="small" role="status" data-ai-line></p>
       <div class="end"><div class="actions">
@@ -205,7 +229,7 @@ const doneStep = section(
   "done",
   false,
   `<h1 id="h-done" tabindex="-1">All set. Try it out</h1>
-      <p>Pick a video where you talk to the camera. It’s cut and captioned in up to a minute.</p>
+      <p class="lead">Pick a video where you talk to the camera. It’s cut and captioned in up to a minute.</p>
       <div class="end">
         <p class="ok" data-connected hidden>${CHECK}<span></span></p>
         <div class="actions">
@@ -260,6 +284,7 @@ export function onboardingHtml(view: { tools: Record<AssistantId, boolean>; down
   .actions .quiet.edge:first-child, .actions [hidden] + .quiet.edge { margin-left: -12px; }
   .ok { display: flex; align-items: center; gap: 8px; margin: 0 0 20px; font-size: 15px; line-height: 20px; font-weight: 600; color: #8fe6b8; }
   .ok svg { width: 18px; height: 18px; flex: none; }
+  h1 .warn { display: block; width: 30px; height: 30px; margin-bottom: 12px; color: ${TOKENS.danger}; }
 
   .bar { height: 8px; border-radius: 4px; background: #26324c; overflow: hidden; }
   .bar i { display: block; height: 100%; width: 100%; background: var(--accent); transform: scaleX(var(--done, 0)); transform-origin: left; transition: transform 0.5s linear; }
@@ -368,28 +393,119 @@ export function onboardingHtml(view: { tools: Record<AssistantId, boolean>; down
     if (focus) $("#h-" + id).focus();
   }
 
-  // The download: its step follows it, and goes back to the welcome when it is cancelled.
+  // Messages: the headline and text on the left are replaced, the picture stays. Nothing opens on top.
+  const MESSAGES = ${JSON.stringify(MESSAGES)};
+  const fill = ${fill.toString()};
+  const canCancel = ${cancel};
+  const WARN = '<svg class="warn" data-warn viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 2.5 20h19L12 3.5Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M12 10v4.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="17.3" r="1.2" fill="currentColor"/></svg>';
+  const sectionOf = (id) => $('[data-step="' + id + '"]');
+  /** Shows message \`id\` on a step. \`acts\` names what its buttons do: [main, second]. Only refocuses when the message changes. */
+  function say(step, id, values, acts) {
+    const s = sectionOf(step), m = MESSAGES[id], h = $("h1", s), p = $(".lead", s);
+    const key = id + JSON.stringify(values || {});
+    if (s.dataset.msg === key) return;
+    if (!s.dataset.msg) { h.dataset.was = h.innerHTML; p.dataset.was = p.textContent; }
+    s.dataset.msg = key;
+    h.innerHTML = WARN;
+    h.append(fill(m.title, values || {}));
+    p.textContent = fill(m.text, values || {});
+    const box = $("[data-msg-actions]", s);
+    box.innerHTML = "";
+    [[m.main, acts[0], "primary"], [m.second, acts[1], "quiet"]].forEach(([label, act, kind]) => {
+      if (!label || !act) return;
+      const b = document.createElement("button");
+      b.className = kind;
+      b.dataset.act = act;
+      b.textContent = label;
+      box.append(b);
+    });
+    $("[data-normal]", s).hidden = true;
+    box.hidden = false;
+    if (at === step) h.focus();
+  }
+  function unsay(step) {
+    const s = sectionOf(step);
+    if (!s || !s.dataset.msg) return;
+    const h = $("h1", s), p = $(".lead", s);
+    h.innerHTML = h.dataset.was;
+    p.textContent = p.dataset.was;
+    delete s.dataset.msg;
+    $("[data-normal]", s).hidden = false;
+    $("[data-msg-actions]", s).hidden = true;
+  }
+  // Return on a message's headline runs its main button.
+  document.addEventListener("keydown", (event) => {
+    const s = event.target.closest && event.target.closest("section[data-msg]");
+    if (event.key === "Enter" && s && event.target.tagName === "H1") { event.preventDefault(); $("[data-msg-actions] .primary", s).click(); }
+  });
+
+  // The download: its step follows it. Problems before anything came show on the welcome, the rest on the download.
+  const got = (view) => view.items.reduce((all, item) => all + item.received, 0);
+  const whole = (view) => view.items.reduce((all, item) => all + item.bytes, 0);
+  function problemOf(view) {
+    if (view.state !== "failed") return null;
+    const early = got(view) === 0 && (view.problem === "offline" || view.problem === "space");
+    const percent = String(Math.floor((got(view) / whole(view)) * 100));
+    const cancel = canCancel ? "cancel" : null;
+    if (view.problem === "offline") return early ? ["welcome", "A1", {}, ["retry"]] : ["download", "A2", { PERCENT: percent }, ["retry", cancel]];
+    if (view.problem === "space") return [early ? "welcome" : "download", "A3", { SIZE: size(view.needed || whole(view) - got(view)), "MISSING SIZE": size(Math.max(0, (view.needed || 0) - (view.free || 0))) }, ["retry", "storage"]];
+    if (view.problem === "damaged") return ["download", "A5", {}, ["retry"]];
+    return ["download", "A4", {}, ["retry", cancel]];
+  }
   function showDownload(view, sum) {
-    const busy = view.state === "downloading", done = view.state === "done", failed = view.state === "failed";
-    if (view.state === "idle") { if (at === "download") go("welcome", true); return; }
-    $("[data-dl-title]").textContent = done ? "Ready to cut and caption" : failed ? "The download stopped" : "Downloading the speech model";
-    $("[data-dl-text]").textContent = done ? "Your videos stay on this Mac. ${BRAND} never uploads them."
-      : failed ? PROBLEMS[view.problem] || PROBLEMS.other : "When it’s done, you’re ready to use ${BRAND}.";
-    $("[data-dl-text]").classList.toggle("error", failed);
+    const busy = view.state === "downloading", done = view.state === "done";
+    const problem = problemOf(view);
+    $("[data-download]") && ($("[data-download]").textContent = got(view) > 0 && view.state === "idle" ? "Continue download" : "Download speech model");
+    if (view.state === "idle") { unsay("download"); if (at === "download") go("welcome", true); return; }
+    if (!problem || problem[0] !== "welcome") unsay("welcome");
+    if (!problem || problem[0] !== "download") unsay("download");
+    if (problem) {
+      if (at !== problem[0]) go(problem[0]);
+      say(...problem);
+    } else {
+      if (at === "welcome" && (busy || done)) go("download", true);
+      $("[data-dl-title]").textContent = done ? "Ready to cut and caption" : "Downloading the speech model";
+      $("[data-dl-text]").textContent = done ? "Your videos stay on this Mac. ${BRAND} never uploads them." : "When it’s done, you’re ready to use ${BRAND}.";
+    }
     $("[data-progress]").hidden = done;
     $(".bar").setAttribute("aria-valuenow", String(sum.percent));
     $(".bar i").style.setProperty("--done", sum.got / sum.all);
-    $("[data-dl-line]").textContent = busy ? sum.percent + "%" + (sum.left ? ", " + sum.left : "") : failed ? sum.percent + "% downloaded" : "";
+    $("[data-dl-line]").textContent = busy ? sum.percent + "%" + (sum.left ? ", " + sum.left : "") : "";
+    $("[data-dl-slow]").hidden = !(busy && sum.minutes > 5);
     $("[data-complete]").hidden = !done;
     $('[data-step="download"] [data-next]').hidden = !done;
-    $("[data-retry]").hidden = !failed;
     if ($("[data-cancel]")) $("[data-cancel]").hidden = !busy;
-    if (done && at === "download" && document.activeElement && document.activeElement.hasAttribute("data-cancel")) $('[data-step="download"] [data-next]').focus();
+    if (done && at === "download" && (!document.activeElement || document.activeElement === document.body || document.activeElement.hasAttribute("data-cancel"))) $('[data-step="download"] [data-next]').focus();
+  }
+  // Follows the download until it is done, cancelled, or stopped for good. A lost connection is followed on: it comes back by itself.
+  let following = false;
+  async function follow() {
+    if (following) return;
+    following = true;
+    let first;
+    for (;;) {
+      const view = await fetch("/api/download").then((r) => r.json(), () => null);
+      if (view && view.items) {
+        const g = got(view), all = whole(view), now = Date.now();
+        if (view.state !== "downloading" || view.stalled) first = undefined;
+        else first = first || { g, now };
+        // The time left is a guess from the speed so far: say nothing until there are a few seconds to go by.
+        const speed = first && now - first.now > 3000 ? (g - first.g) / (now - first.now) : 0;
+        const minutes = speed > 0 ? Math.ceil((all - g) / speed / 60000) : 0;
+        const left = !minutes ? "" : minutes === 1 ? "about a minute left" : "about " + minutes + " minutes left";
+        showDownload(view, { got: g, all, percent: Math.floor((g / all) * 100), left, minutes });
+        if (view.state === "done" || view.state === "idle" || (view.state === "failed" && view.problem !== "offline")) break;
+      }
+      await new Promise((r) => setTimeout(r, 500));
+    }
+    following = false;
   }
   async function download() {
+    const view = await post("/api/download").catch(() => null);
+    if (view && view.state === "failed" && got(view) === 0) { showDownload(view, { got: 0, all: whole(view), percent: 0, left: "", minutes: 0 }); return; }
+    unsay("welcome");
     go("download", true);
-    await post("/api/download").catch(() => {});
-    watchDownload(showDownload);
+    follow();
   }
 
   // Edit by asking: Connect remembers the choice and, for Claude Code, makes sure it is signed in.
@@ -453,8 +569,9 @@ export function onboardingHtml(view: { tools: Record<AssistantId, boolean>; down
     if (!b) return;
     const d = b.dataset;
     if (d.next) go(d.next, true);
-    if ("download" in d || "retry" in d) download();
-    if ("cancel" in d) { await post("/api/download/cancel").catch(() => {}); go("welcome", true); }
+    if ("download" in d || d.act === "retry") download();
+    if ("cancel" in d || d.act === "cancel") { await post("/api/download/cancel").catch(() => {}); unsay("download"); go("welcome", true); follow(); }
+    if (d.act === "storage") post("/api/storage").catch(() => {});
     if (d.tool) choose(d.tool);
     if (d.get) getTool(d.get);
     if ("connect" in d) connect(b);
@@ -472,8 +589,9 @@ export function onboardingHtml(view: { tools: Record<AssistantId, boolean>; down
   // A reload (or the app's Reload button) stays on the same step; a running download shows its own.
   const hash = location.hash.slice(1);
   go(steps.includes(hash) && hash !== "download" ? hash : "welcome");
+  // A download that is running, or stopped with a message, picks up where it is (A8: after the app was closed, it carries on).
   if (steps.includes("download")) fetch("/api/download").then((r) => r.json()).then((view) => {
-    if (view.state === "downloading" || (hash === "download" && view.state !== "idle")) { go("download"); watchDownload(showDownload); }
+    if (view.state === "downloading" || view.state === "failed") follow();
   }, () => {});
 </script>
 </body>

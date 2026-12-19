@@ -373,6 +373,12 @@ describe("the first launch", () => {
     expect(await (await call("/api/download")).json()).toMatchObject({ state: "done" });
   });
 
+  test("A3: Open Storage Settings opens the Storage page of System Settings", async () => {
+    expect((await post("/api/storage", {}, {})).status).toBe(403);
+    expect((await post("/api/storage")).status).toBe(200);
+    expect(launched).toEqual(["x-apple.systempreferences:com.apple.settings.Storage"]);
+  });
+
   test("a download can be cancelled from the page", async () => {
     expect((await post("/api/download/cancel")).status).toBe(404);
     app.close();

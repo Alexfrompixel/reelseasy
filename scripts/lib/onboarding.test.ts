@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { pretendDownloads } from "./downloads";
-import { onboardingHtml, onboardingSteps } from "./onboarding";
+import { fill, MESSAGES, onboardingHtml, onboardingSteps } from "./onboarding";
 
 const downloads = pretendDownloads().view();
 const both = { claude: true, codex: true };
@@ -52,7 +52,7 @@ describe("the card", () => {
   test("without a download, the welcome goes straight on to the AI step", () => {
     const plain = onboardingHtml({ tools: claudeOnly });
     expect(plain).toMatch(/data-step="welcome"[\s\S]*?Get started/);
-    expect(plain).not.toContain("Download speech model");
+    expect(plain).not.toContain(">Download speech model<");
   });
 
   test("ends on choosing a video, or skipping to the start screen", () => {
@@ -100,5 +100,51 @@ describe("edit by asking", () => {
   test("going on without an AI says so on the last step only by leaving the connected line out", () => {
     const html = onboardingHtml({ tools: none });
     expect(html).toMatch(/data-connected[^>]*hidden/);
+  });
+});
+
+describe("A: download problems", () => {
+  const html = onboardingHtml({ tools: claudeOnly, downloads, cancel: true });
+
+  test("every message is there word for word, with its buttons", () => {
+    for (const m of Object.values(MESSAGES)) {
+      expect(html).toContain(JSON.stringify(m.title).slice(1, -1));
+      expect(html).toContain(JSON.stringify(m.text).slice(1, -1));
+    }
+    expect(MESSAGES.A1).toMatchObject({ title: "You’re offline", text: "Connect to the internet to download the speech model.", main: "Try again" });
+    expect(MESSAGES.A2).toMatchObject({ title: "The download stopped", main: "Try again", second: "Cancel download" });
+    expect(MESSAGES.A2.text).toBe("Check your internet connection. The download continues from [PERCENT]%.");
+    expect(MESSAGES.A3).toMatchObject({ title: "Not enough space on this Mac", text: "The speech model needs [SIZE]. Free up [MISSING SIZE] and try again.", second: "Open Storage Settings" });
+    expect(MESSAGES.A4).toMatchObject({ title: "The download isn’t available right now", text: "Try again in a few minutes.", second: "Cancel download" });
+    expect(MESSAGES.A5).toMatchObject({ title: "The download didn’t finish correctly", text: "Please download the speech model again.", main: "Download again" });
+  });
+
+  test("fills in every [VALUE] before showing it", () => {
+    expect(fill("needs [SIZE], free [MISSING SIZE], at [PERCENT]%", { SIZE: "1 GB", "MISSING SIZE": "880 MB", PERCENT: "46" })).toBe("needs 1 GB, free 880 MB, at 46%");
+    expect(() => fill("at [PERCENT]%", {})).toThrow();
+    expect(script(html)).toContain("fill(");
+  });
+
+  test("shows a warning icon, moves focus to the headline, and Return runs the main button", () => {
+    expect(html).toContain("data-warn");
+    expect(html).toContain('event.key === "Enter"');
+    expect(html).toMatch(/\.focus\(\)/);
+  });
+
+  test("A3 opens Storage Settings; A6 says when to get on with other things", () => {
+    expect(html).toContain('"/api/storage"');
+    expect(html).toContain("You can use other apps while it downloads.");
+  });
+
+  test("A7: a cancelled download offers to continue on the welcome", () => {
+    const d = pretendDownloads({ seconds: 10, now: () => 0 });
+    d.start();
+    d.cancel!();
+    expect(onboardingHtml({ tools: claudeOnly, downloads: { ...d.view(), items: d.view().items.map((i) => ({ ...i, received: 1 })) }, cancel: true })).toContain(">Continue download<");
+    expect(html).toContain(">Download speech model<");
+  });
+
+  test("without Cancel, the messages offer none either", () => {
+    expect(script(onboardingHtml({ tools: claudeOnly, downloads }))).toContain("const canCancel = false");
   });
 });
