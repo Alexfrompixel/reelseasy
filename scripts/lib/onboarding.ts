@@ -48,6 +48,8 @@ export const MESSAGES = {
   V7: { title: "This video is wide", text: "Reels are upright, so the sides will be cut off.", main: "Use it anyway", second: "Choose another video" },
   V9: { title: "Getting your video from iCloud", text: "[PERCENT]%", second: "Cancel" },
   V9offline: { title: "Your video is still in iCloud", text: "Connect to the internet to download it.", main: "Try again" },
+  V5: { title: "No speech found", text: "Choose a video where someone is talking.", main: "Choose another video" },
+  D2: { title: "Your reel couldn’t be made", text: "Your original video hasn’t changed. Try again or choose another one.", main: "Try again", second: "Choose another video" },
 } satisfies Record<string, { title: string; text: string; main?: string; second?: string }>;
 
 /** Puts the values into a message. A value left out is a bug, never brackets on screen. Also runs in the page. */
@@ -236,6 +238,22 @@ function aiStep(tools: Record<AssistantId, boolean>): string {
   );
 }
 
+/** D1: the first reel being made, laid out like the download. Opened in the editor when it is done. */
+const makingStep = section(
+  "making",
+  false,
+  `<h1 id="h-making" tabindex="-1">Making your first reel</h1>
+      <p class="lead" data-make-text aria-live="polite">Finding the pauses</p>
+      <div class="end">
+        <div data-make-progress><div class="bar" role="progressbar" aria-label="First reel" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i></i></div>
+          <p class="small" data-make-line>0%</p></div>
+        <div class="actions" data-normal><button class="quiet edge" data-make-cancel>Cancel</button></div>
+        <div class="actions" data-msg-actions hidden></div>
+      </div>`,
+  timeline(true),
+  "A close look at the timeline. The video is cut into pieces, with the captions on the row below.",
+);
+
 const doneStep = section(
   "done",
   false,
@@ -398,6 +416,7 @@ export function onboardingHtml(view: { tools: Record<AssistantId, boolean>; down
     ${downloads ? downloadStep(cancel) : ""}
     ${aiStep(tools)}
     ${doneStep}
+    ${makingStep}
   </div>
 </div>
 <script>
@@ -495,8 +514,8 @@ export function onboardingHtml(view: { tools: Record<AssistantId, boolean>; down
       $("[data-dl-text]").textContent = done ? "Your videos stay on this Mac. ${BRAND} never uploads them." : "When it’s done, you’re ready to use ${BRAND}.";
     }
     $("[data-progress]").hidden = done;
-    $(".bar").setAttribute("aria-valuenow", String(sum.percent));
-    $(".bar i").style.setProperty("--done", sum.got / sum.all);
+    $('[data-step="download"] .bar').setAttribute("aria-valuenow", String(sum.percent));
+    $('[data-step="download"] .bar i').style.setProperty("--done", sum.got / sum.all);
     $("[data-dl-line]").textContent = busy ? sum.percent + "%" + (sum.left ? ", " + sum.left : "") : "";
     $("[data-dl-slow]").hidden = !(busy && sum.minutes > 5);
     $("[data-complete]").hidden = !done;
@@ -656,12 +675,58 @@ export function onboardingHtml(view: { tools: Record<AssistantId, boolean>; down
     unsay(zone);
     dropped(files);
   });
+  // D: the first reel is made on the card, then opens in the editor. The app asks before quitting meanwhile (D4).
+  let job = null, lastPath = null;
+  const tell = (text) => app() && app().postMessage(text);
+  tell("making:0");
   async function startReel(path) {
     current = null;
+    lastPath = path;
     await post("/api/welcome").catch(() => {});
-    if (app()) return app().postMessage("ingest:" + path);
-    await post("/api/ingest", { file: path }).catch(() => {});
-    location.href = "/";
+    const started = await post("/api/reel/start", { file: path }).catch(() => null);
+    unsay("making");
+    $("[data-make-progress]").hidden = false;
+    showMaking({ step: "pauses", percent: 0 });
+    go("making", true);
+    if (!started) return failMaking();
+    job = started.job;
+    tell("making:1");
+    followJob(job);
+  }
+  function showMaking(j) {
+    const text = j.step === "captions" ? "Writing the captions" : "Finding the pauses";
+    if ($("[data-make-text]").textContent !== text) $("[data-make-text]").textContent = text;
+    const bar = $('[data-step="making"] .bar');
+    bar.setAttribute("aria-valuenow", String(j.percent));
+    $("i", bar).style.setProperty("--done", j.percent / 100);
+    $("[data-make-line]").textContent = j.percent + "%";
+  }
+  function stopMaking() {
+    job = null;
+    tell("making:0");
+  }
+  function failMaking() {
+    stopMaking();
+    $("[data-make-progress]").hidden = true;
+    say("making", "D2", {}, ["again", "pick"]);
+  }
+  async function followJob(id) {
+    while (job === id) {
+      const j = await fetch("/api/reel/job?id=" + id).then((r) => (r.ok ? r.json() : null), () => null);
+      if (job !== id) return;
+      if (!j) return failMaking();
+      showMaking(j);
+      if (j.state === "done") return stopMaking(), openReel(j.slug);
+      // V5 is only known once the words are in: it goes back to the drop area.
+      if (j.state === "failed" && j.problem === "nospeech") return stopMaking(), go("done"), say(zone, "V5", {}, ["pick"]);
+      if (j.state === "failed") return failMaking();
+      await new Promise((r) => setTimeout(r, 700));
+    }
+  }
+  async function openReel(slug) {
+    if (app()) return tell("edit:" + slug);
+    const opened = await post("/api/open", { slug }).catch(() => null);
+    location.href = opened && opened.url ? opened.url : "/";
   }
 
   async function leave() { await post("/api/welcome").catch(() => {}); location.href = "/"; }
@@ -680,7 +745,9 @@ export function onboardingHtml(view: { tools: Record<AssistantId, boolean>; down
     if ("recheck" in d) { location.hash = "ai"; location.reload(); }
     if ("none" in d) { await post("/api/assistant", { choice: "none" }).catch(() => {}); finish(""); }
     if ("skip" in d) leave();
-    if ("pick" in d || d.act === "pick") { unsay(zone); pickVideo(); }
+    if ("pick" in d || d.act === "pick") { if (at !== "done") go("done", true); unsay(zone); pickVideo(); }
+    if (d.act === "again") startReel(lastPath);
+    if ("makeCancel" in d) { const id = job; stopMaking(); go("done", true); await post("/api/reel/cancel", { job: id }).catch(() => {}); }
     if (d.act === "use") startReel(current);
     if (d.act === "stop") { current = null; unsay(zone); zoneTitle.focus(); }
     if (d.act === "cloud-retry") { const path = current; await post("/api/clip/retry", { file: path }).catch(() => {}); checkClip(path); }

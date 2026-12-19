@@ -29,7 +29,7 @@
  *         so a cancel or a quit half way can be tried. With a case it goes wrong once:
  *         offline-start, offline, space-start, space, server, damaged or slow.
  *         --pretend-clip makes every video picked or dropped on the welcome act as one
- *         with a problem: format, sound, wide, icloud or icloud-offline.
+ *         with a problem: format, sound, wide, icloud, icloud-offline, nospeech or fail.
  *         --pretend-no-ai acts as if neither Claude nor Codex were on this Mac,
  *         to try what someone new sees. --pretend-signed-out acts as if Claude Code
  *         were signed out: "Sign in to Claude" opens nothing, and a few seconds

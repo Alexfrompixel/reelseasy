@@ -412,7 +412,11 @@ export type IngestOptions = {
   engine?: string;
   model?: string;
   log?: (line: string) => void;
+  /** Told as each stage starts, for a progress screen: finding the pauses, the words, the working copy, the layout. */
+  stage?: (stage: IngestStage) => void;
 };
+
+export type IngestStage = "pauses" | "words" | "copy" | "layout";
 
 export async function ingestClip(clip: string, opts: IngestOptions = {}) {
   const root = opts.root ?? ROOT;
@@ -449,14 +453,17 @@ export async function ingestClip(clip: string, opts: IngestOptions = {}) {
   );
   await Bun.write(join(dir, "meta.json"), pretty({ id: slug, name: slug, createdAt: new Date().toISOString() }));
 
+  opts.stage?.("pauses");
   const silences = await detectSilences(source, info.duration);
   await Bun.write(join(work, "silences.json"), pretty(silences));
 
+  opts.stage?.("words");
   log(`Transcribing with ${opts.engine ?? "parakeet"}…`);
   const words = await transcribe(root, source, dir, silences, info.duration, opts);
   await Bun.write(join(work, "words.json"), pretty(words));
 
   // The working copy: the whole clip, uncut. Every piece on the timeline plays from it.
+  opts.stage?.("copy");
   log("Preparing the working copy…");
   const working = join(dir, "assets", "source.mp4");
   const raw = join(work, "source-raw.mp4");
@@ -481,6 +488,7 @@ export async function ingestClip(clip: string, opts: IngestOptions = {}) {
       emojis: [],
       sounds: [],
     };
+    opts.stage?.("layout");
     log(placeByFace(edit, await reelFace(root, dir, keeps, log)));
     await Bun.write(editPath, pretty(edit));
   }

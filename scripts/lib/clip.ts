@@ -6,6 +6,7 @@
 import { spawnSync } from "node:child_process";
 import { basename, extname } from "node:path";
 import { displaySize, type ProbeStream } from "./media";
+import type { IngestOptions } from "./pipeline";
 
 const TYPES = [".mov", ".mp4", ".m4v"];
 
@@ -82,14 +83,32 @@ export function cloudWatch(opts: {
 
 type ClipInfo = { video: ProbeStream; audio?: unknown };
 
-export const PRETEND_CLIPS = ["format", "sound", "wide", "icloud", "icloud-offline"] as const;
+export const PRETEND_CLIPS = ["format", "sound", "wide", "icloud", "icloud-offline", "nospeech", "fail"] as const;
 export type PretendClip = (typeof PRETEND_CLIPS)[number];
 
 /**
  * For `serve --pretend-clip <case>`: every video picked or dropped acts as one
  * with that problem, so each message can be seen without such a file.
  */
-export function pretendClip(kind: PretendClip, now: () => number = Date.now): { probeClip?: (path: string) => Promise<ClipInfo>; cloud?: ReturnType<typeof cloudWatch> } {
+export function pretendClip(
+  kind: PretendClip,
+  now: () => number = Date.now,
+  /** Milliseconds per stage of a pretend first cut. */
+  pace = 2000,
+): { probeClip?: (path: string) => Promise<ClipInfo>; cloud?: ReturnType<typeof cloudWatch>; ingest?: (clip: string, opts?: IngestOptions) => Promise<{ slug: string; words: number }> } {
+  if (kind === "nospeech" || kind === "fail")
+    return {
+      probeClip: async () => ({ video: { width: 1080, height: 1920 }, audio: {} }),
+      // Four stages, a few seconds each, then no words (V5) or a failure (D2). Nothing is written.
+      ingest: async (_clip, opts = {}) => {
+        for (const stage of ["pauses", "words", "copy", "layout"] as const) {
+          opts.stage?.(stage);
+          await new Promise((r) => setTimeout(r, pace));
+        }
+        if (kind === "fail") throw new Error("Pretend: the first cut failed");
+        return { slug: opts.name ?? "pretend", words: 0 };
+      },
+    };
   if (kind === "format") return { probeClip: async () => { throw new Error("Pretend: not a video ffprobe can read"); } };
   if (kind === "sound") return { probeClip: async () => ({ video: { width: 1080, height: 1920 } }) };
   if (kind === "wide") return { probeClip: async () => ({ video: { width: 1920, height: 1080 }, audio: {} }) };

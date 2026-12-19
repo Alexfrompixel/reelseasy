@@ -92,8 +92,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
-    /// Quitting with unsaved changes asks first.
+    /// True while the welcome card makes the first reel: quitting then loses it.
+    var makingFirstReel = false
+
+    /// Quitting with unsaved changes asks first, and so does quitting while the first reel is being made.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if makingFirstReel {
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = "Quit while your reel is being made?"
+            alert.informativeText = "You’ll have to start this reel again."
+            alert.addButton(withTitle: "Keep going")
+            alert.addButton(withTitle: "Quit")
+            return alert.runModal() == .alertFirstButtonReturn ? .terminateCancel : .terminateNow
+        }
         guard openSlug != nil else { return .terminateNow }
         leaveProject { ok in NSApp.reply(toApplicationShouldTerminate: ok) }
         return .terminateLater
@@ -209,12 +221,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
                 self.show(message: problem ?? "Could not read that clip.")
                 return
             }
-            self.post("api/open", ["slug": slug]) { opened, problem in
-                if let text = opened?["url"] as? String, let url = URL(string: text) {
-                    self.web.load(URLRequest(url: url))
-                } else {
-                    self.show(message: problem ?? "Could not open the editor.")
-                }
+            self.openReel(slug)
+        }
+    }
+
+    /// Opens a reel in the editor.
+    func openReel(_ slug: String) {
+        post("api/open", ["slug": slug]) { opened, problem in
+            if let text = opened?["url"] as? String, let url = URL(string: text) {
+                self.web.load(URLRequest(url: url))
+            } else {
+                self.show(message: problem ?? "Could not open the editor.")
             }
         }
     }
@@ -356,7 +373,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         case "new": newReel()
         case "open": openDocument()
         case "pick": pickVideo()
-        case let text? where text.hasPrefix("ingest:"): ingest(String(text.dropFirst("ingest:".count)))
+        case "making:1": makingFirstReel = true
+        case "making:0": makingFirstReel = false
+        case let text? where text.hasPrefix("edit:"): openReel(String(text.dropFirst("edit:".count)))
         default: break
         }
     }

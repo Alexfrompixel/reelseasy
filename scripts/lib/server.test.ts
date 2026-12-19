@@ -69,8 +69,7 @@ describe("launcherHtml", () => {
   test("the note in the editor after an upload says the same in a sentence", () => {
     expect(firstCutNote({ pauses: 3, retakes: 1, saved: 5.06 })).toBe("First cut done: 3 pauses and 1 retake taken out, 5.1 s shorter.");
     expect(firstCutNote({ pauses: 1, retakes: 0, saved: 1.9 })).toBe("First cut done: 1 pause taken out, 1.9 s shorter.");
-    expect(firstCutNote({ pauses: 0, retakes: 0, saved: 0 })).toBe("First cut done: no long pauses to take out.");
-    expect(firstCutNote({})).toBeUndefined();
+        expect(firstCutNote({})).toBeUndefined();
   });
 
   test("each reel says what its first cut took out", () => {
@@ -460,5 +459,93 @@ describe("V: a video picked or dropped on the last welcome step", () => {
     await check(file);
     t = 29_000;
     expect(await check(file)).toEqual({ ok: true });
+  });
+});
+
+describe("D: the first reel, made inside the welcome card", () => {
+  let root: string;
+  let app: ReturnType<typeof createApp>;
+  const call = (path: string, init?: RequestInit) => app.handle(new Request(`http://127.0.0.1:4310${path}`, init));
+  const post = (path: string, body: unknown = {}, headers: Record<string, string> = { "X-Reel-Editor": "1" }) =>
+    call(path, { method: "POST", body: JSON.stringify(body), headers });
+  const job = async (id: string) => (await (await call(`/api/reel/job?id=${id}`)).json()) as Record<string, unknown>;
+  type Ingest = NonNullable<Parameters<typeof createApp>[0]>["ingest"];
+  let finish: (words: number) => void;
+  let failWith: (error: Error) => void;
+  let stage: (s: "pauses" | "words" | "copy" | "layout") => void;
+  const ingest: Ingest = (_clip, opts) =>
+    new Promise((resolve, reject) => {
+      stage = (s) => opts!.stage!(s);
+      finish = (words) => {
+        mkdirSync(join(root, "reels", opts!.name!), { recursive: true });
+        resolve({ slug: opts!.name!, words });
+      };
+      failWith = reject;
+    });
+  const logged: string[] = [];
+  let clip: string;
+  beforeEach(async () => {
+    root = mkdtempSync(join(tmpdir(), "reel-make-"));
+    clip = join(root, "My clip.mov");
+    await Bun.write(clip, "x");
+    logged.length = 0;
+    app = createApp({ root, projects: join(root, "Movies"), launch: () => {}, findTool: () => undefined, findClaudeApp: () => undefined, ingest, log: (l) => logged.push(l) });
+  });
+  afterEach(() => {
+    app.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  test("D1: says which step it is on and about how far it got, only from the app's page", async () => {
+    expect((await post("/api/reel/start", { file: clip }, {})).status).toBe(403);
+    const { job: id } = (await (await post("/api/reel/start", { file: clip })).json()) as { job: string };
+    expect(await job(id)).toMatchObject({ state: "running", step: "pauses", percent: 0 });
+    stage("words");
+    expect(await job(id)).toMatchObject({ state: "running", step: "captions" });
+    stage("layout");
+    const late = await job(id);
+    expect(late.percent).toBeGreaterThan(50);
+    expect(late.percent).toBeLessThan(100);
+  });
+
+  test("V5: a video where nobody talks gives no reel, and says why", async () => {
+    const { job: id } = (await (await post("/api/reel/start", { file: clip })).json()) as { job: string };
+    finish(0);
+    await Bun.sleep(5);
+    expect(await job(id)).toMatchObject({ state: "failed", problem: "nospeech" });
+    expect(existsSync(join(root, "reels", "my-clip"))).toBe(false);
+  });
+
+  test("D2: a cut that fails says so; the error goes to the log, never to the page", async () => {
+    const { job: id } = (await (await post("/api/reel/start", { file: clip })).json()) as { job: string };
+    failWith(new Error("ffmpeg exited with 234"));
+    await Bun.sleep(5);
+    const view = await job(id);
+    expect(view).toMatchObject({ state: "failed", problem: "failed" });
+    expect(JSON.stringify(view)).not.toContain("ffmpeg");
+    expect(logged.join("\n")).toContain("ffmpeg exited with 234");
+    expect(await Bun.file(clip).text()).toBe("x");
+  });
+
+  test("Cancel: back at once; the reel made meanwhile is thrown away, the video is left as it was", async () => {
+    const { job: id } = (await (await post("/api/reel/start", { file: clip })).json()) as { job: string };
+    expect(await (await post("/api/reel/cancel", { job: id })).json()).toMatchObject({ state: "cancelled" });
+    finish(12);
+    await Bun.sleep(5);
+    expect(await job(id)).toMatchObject({ state: "cancelled" });
+    expect(existsSync(join(root, "reels", "my-clip"))).toBe(false);
+    expect(await Bun.file(clip).text()).toBe("x");
+  });
+
+  test("an unknown job, or a missing video, is refused", async () => {
+    expect((await call("/api/reel/job?id=nope")).status).toBe(404);
+    expect((await post("/api/reel/start", { file: join(root, "gone.mov") })).status).toBe(400);
+    expect((await post("/api/reel/start", { file: "relative.mov" })).status).toBe(400);
+  });
+});
+
+describe("D3: the note in the editor after the first cut", () => {
+  test("with no pauses it says the captions are ready, word for word", () => {
+    expect(firstCutNote({ pauses: 0, retakes: 0, saved: 0 })).toBe("No pauses found. Your captions are ready.");
   });
 });

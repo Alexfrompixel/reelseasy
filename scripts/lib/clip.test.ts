@@ -81,7 +81,7 @@ describe("V9: a video still in iCloud", () => {
 
 describe("pretend videos, to try each message", () => {
   test("every case is named, and each one turns into the problem it stands for", async () => {
-    expect(PRETEND_CLIPS).toEqual(["format", "sound", "wide", "icloud", "icloud-offline"]);
+    expect(PRETEND_CLIPS).toEqual(["format", "sound", "wide", "icloud", "icloud-offline", "nospeech", "fail"]);
     await expect(pretendClip("format").probeClip!("/a.mov")).rejects.toThrow();
     expect(problemOf(await pretendClip("sound").probeClip!("/a.mov"))).toBe("sound");
     expect(problemOf(await pretendClip("wide").probeClip!("/a.mov"))).toBe("wide");
@@ -108,5 +108,16 @@ describe("pretend videos, to try each message", () => {
     expect(stuck.check("/b.mov").state).toBe("fetching");
     t = 19_000;
     expect(stuck.check("/b.mov").state).toBe("here");
+  });
+});
+
+describe("pretend first cuts, to try D1, D2 and V5", () => {
+  test("goes through every stage, then finds no words, or fails; the video itself passes its checks", async () => {
+    const seen: string[] = [];
+    const quiet = pretendClip("nospeech", Date.now, 1);
+    expect(problemOf(await quiet.probeClip!("/a.mov"))).toBeNull();
+    expect(await quiet.ingest!("/a.mov", { name: "a", stage: (s) => seen.push(s) })).toEqual({ slug: "a", words: 0 });
+    expect(seen).toEqual(["pauses", "words", "copy", "layout"]);
+    await expect(pretendClip("fail", Date.now, 1).ingest!("/a.mov", { name: "a" })).rejects.toThrow("Pretend");
   });
 });

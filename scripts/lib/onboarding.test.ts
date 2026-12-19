@@ -175,6 +175,23 @@ describe("V: choosing a video", () => {
     expect(js.indexOf('"V3"')).toBeLessThan(js.indexOf('"/api/clip/upload"'));
     expect(js).toContain('postMessage("pick")');
     expect(js).toContain("window.reelseasyPicked");
-    expect(js).toContain('postMessage("ingest:" + path)');
+    expect(js).toContain('"/api/reel/start"');
+  });
+});
+
+describe("D: making the first reel", () => {
+  const html = onboardingHtml({ tools: claudeOnly });
+  test("D1 is laid out like the download, with its two steps and Cancel", () => {
+    expect(html).toContain('<h1 id="h-making" tabindex="-1">Making your first reel</h1>');
+    expect(html).toContain("Finding the pauses");
+    expect(html).toContain('"Writing the captions"');
+    expect(html).toMatch(/data-step="making"[\s\S]*role="progressbar"[\s\S]*>Cancel<\/button>/);
+  });
+  test("D2 and V5 word for word; the app is told while a reel is being made, and opens it when done", () => {
+    expect(MESSAGES.D2).toEqual({ title: "Your reel couldn’t be made", text: "Your original video hasn’t changed. Try again or choose another one.", main: "Try again", second: "Choose another video" });
+    expect(MESSAGES.V5).toEqual({ title: "No speech found", text: "Choose a video where someone is talking.", main: "Choose another video" });
+    const js = script(html);
+    expect(js).toContain('tell("making:1")');
+    expect(js).toContain('tell("edit:" + slug)');
   });
 });
