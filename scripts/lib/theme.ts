@@ -167,6 +167,11 @@ export function studioSkinJs(home = "", notes: Record<string, string> = {}): str
     const slug = reelSlug();
     window.top.location.href = HOME + "/?welcome&connect&reel=" + encodeURIComponent(slug) + "#ai";
   }
+  /** Asks the app window to move to the left of the screen, so the AI's window has room beside the reel. */
+  function makeRoom() {
+    const app = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.reelseasy;
+    if (app) app.postMessage("make-room");
+  }
   async function aiClick() {
     if (!ai) return;
     if (!ai.assistant) return connectHere();
@@ -178,6 +183,7 @@ export function studioSkinJs(home = "", notes: Record<string, string> = {}): str
         return await askAi();
       }
       const r = await send("/api/ai/ask", { slug: reelSlug() });
+      if (r.where === "app" || r.where === "terminal") makeRoom();
       if (r.where === "terminal") toast(r.name + " is open in Terminal. Tell it: " + r.text + " …");
       if (r.where === "web") toast(r.name + " is not on this Mac yet. The page to get it is opening in your browser.");
     } catch {} finally {

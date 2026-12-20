@@ -420,6 +420,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        // The editor may only ask for room beside it, for the AI's window (Ask Claude).
+        if message.body as? String == "make-room", message.frameInfo.isMainFrame, AppDelegate.isLocal(web.url) { return makeRoom() }
         // Only the app's own page may pick or start a reel.
         guard message.frameInfo.isMainFrame, web.url?.port == port else { return }
         switch message.body as? String {
@@ -431,6 +433,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         case let text? where text.hasPrefix("edit:"): openReel(String(text.dropFirst("edit:".count)))
         default: break
         }
+    }
+
+    /// Moves the window to the left two thirds of its screen, so the AI's window fits beside it.
+    /// Another app's window can't be moved without the Accessibility permission, so Claude opens where it last was:
+    /// dragged into the space once, it stays there. Full screen is left alone.
+    func makeRoom() {
+        guard !window.styleMask.contains(.fullScreen), let screen = window.screen ?? NSScreen.main else { return }
+        let free = screen.visibleFrame
+        let width = min(free.width, max(window.minSize.width, (free.width * 2 / 3).rounded()))
+        window.setFrame(NSRect(x: free.minX, y: free.minY, width: width, height: free.height), display: true, animate: true)
     }
 
     func tell(_ text: String) {

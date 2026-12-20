@@ -193,3 +193,9 @@ describe("the AI button in the editor's top bar", () => {
 test("the editor's AI button shows a focus ring for the keyboard", () => {
   expect(studioSkinCss()).toContain(`[data-reelseasy-ai]:focus-visible { outline: 2px solid ${TOKENS.accent} !important;`);
 });
+
+test("Ask makes room beside the reel when Claude or Codex opens in a window of its own", () => {
+  const js = studioSkinJs("http://127.0.0.1:4310");
+  expect(js).toContain(`if (r.where === "app" || r.where === "terminal") makeRoom();`);
+  expect(js).toContain(`postMessage("make-room")`);
+});
