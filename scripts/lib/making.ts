@@ -71,6 +71,7 @@ const LOOK = `
   .re-making .re-cancel:hover { color: #e8ecf4; }
   .re-making .re-cancel:focus-visible { outline: 2px solid #5b8ef7; outline-offset: 2px; }
   .re-making .re-name { margin: 0; font-size: 15px; font-weight: 600; color: #e8ecf4; max-width: 30em; overflow-wrap: anywhere; }
+  .re-making[hidden] { display: none; }
   .re-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   @media (prefers-reduced-motion: reduce) { .re-making .re-bar i { transition: none; } }`;
 

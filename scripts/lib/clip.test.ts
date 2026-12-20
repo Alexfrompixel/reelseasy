@@ -120,4 +120,27 @@ describe("pretend first cuts, to try D1, D2 and V5", () => {
     expect(seen).toEqual(["pauses", "words", "copy", "layout"]);
     await expect(pretendClip("fail", Date.now, 1).ingest!("/a.mov", { name: "a" })).rejects.toThrow("Pretend");
   });
+
+  test("Making your reel: says how far each stage got, from 0 to 1, only going up", async () => {
+    const seen: [string, number][] = [];
+    await expect(pretendClip("fail", Date.now, 1).ingest!("/a.mov", { name: "a", progress: (s, f) => seen.push([s, f]) })).rejects.toThrow();
+    expect(seen[0]).toEqual(["pauses", 0]);
+    expect(seen.some(([s, f]) => s === "words" && f > 0 && f < 1)).toBe(true);
+    expect(seen.at(-1)).toEqual(["layout", 1]);
+  });
+
+  test("with needSpeech it stops right after the words, as the real one does", async () => {
+    const seen: string[] = [];
+    await pretendClip("nospeech", Date.now, 1).ingest!("/a.mov", { name: "a", needSpeech: true, stage: (s) => seen.push(s) });
+    expect(seen).toEqual(["pauses", "words"]);
+  });
+
+  test("Cancel stops it at once", async () => {
+    const stop = new AbortController();
+    const began = Date.now();
+    const going = pretendClip("fail", Date.now, 2000).ingest!("/a.mov", { name: "a", signal: stop.signal });
+    setTimeout(() => stop.abort(), 20);
+    await expect(going).rejects.toThrow();
+    expect(Date.now() - began).toBeLessThan(1000);
+  });
 });

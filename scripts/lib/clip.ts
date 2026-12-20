@@ -99,11 +99,21 @@ export function pretendClip(
   if (kind === "nospeech" || kind === "fail")
     return {
       probeClip: async () => ({ video: { width: 1080, height: 1920 }, audio: {} }),
-      // Four stages, a few seconds each, then no words (V5) or a failure (D2). Nothing is written.
+      // Four stages, a few seconds each, each in ten steps, then no words (V5) or a failure (D2). Nothing is written.
       ingest: async (_clip, opts = {}) => {
+        const wait = (ms: number) =>
+          new Promise<void>((resolve, reject) => {
+            opts.signal?.throwIfAborted();
+            const timer = setTimeout(resolve, ms);
+            opts.signal?.addEventListener("abort", () => (clearTimeout(timer), reject(new Error("Cancelled"))), { once: true });
+          });
         for (const stage of ["pauses", "words", "copy", "layout"] as const) {
           opts.stage?.(stage);
-          await new Promise((r) => setTimeout(r, pace));
+          for (let step = 0; step <= 10; step++) {
+            opts.progress?.(stage, step / 10, 30);
+            if (step < 10) await wait(pace / 10);
+          }
+          if (stage === "words" && kind === "nospeech" && opts.needSpeech) break;
         }
         if (kind === "fail") throw new Error("Pretend: the first cut failed");
         return { slug: opts.name ?? "pretend", words: 0 };

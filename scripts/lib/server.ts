@@ -348,6 +348,9 @@ type MakeJob = {
   problem?: "nospeech" | "failed";
 };
 type Job = { view: MakeJob; stop: AbortController; name: string; doneAt?: number };
+/** The editor's address for a reel, with its name for the cover while it loads ("Opening <name>"). */
+export const editorUrl = (base: string, slug: string, name: string) => `${base}/?name=${encodeURIComponent(name)}#project/${slug}`;
+
 /** How long after it was made a reel can still be cancelled from the cover over the editor. */
 const CANCEL_LATE = 10 * 60 * 1000;
 
@@ -483,8 +486,12 @@ export function createApp(opts: AppOptions = {}) {
   /** Start the timeline editor on a reel (once) and keep the reel in step while it is open. */
   async function openEditor(slug: string): Promise<string> {
     await applyReel(slug, { root });
+    let name = slug;
+    try {
+      name = nameOf(projectOf(root, slug, projects).path);
+    } catch {}
     const running = editors.get(slug);
-    if (running && running.proc.exitCode === null) return running.url;
+    if (running && running.proc.exitCode === null) return editorUrl(running.url.split("/#")[0]!, slug, name);
 
     const port = await freePort(4311);
     const proc = Bun.spawn(
@@ -510,7 +517,7 @@ export function createApp(opts: AppOptions = {}) {
     const url = `${base}/#project/${slug}`;
     editors.set(slug, { url, port, proc, watcher });
     log(`${slug}: editor open at ${url}`);
-    return url;
+    return editorUrl(base, slug, name);
   }
 
   async function handle(req: Request): Promise<Response> {

@@ -7,7 +7,7 @@ import { pretendClip } from "./clip";
 import { pretendDownloads } from "./downloads";
 import { NoSpeechError } from "./pipeline";
 import { listProjects, projectOf } from "./document";
-import { createApp, firstCutNote, isSlug, launcherHtml } from "./server";
+import { createApp, editorUrl, firstCutNote, isSlug, launcherHtml } from "./server";
 
 describe("isSlug", () => {
   test("accepts reel folder names and nothing that could leave the reels folder", () => {
@@ -723,5 +723,13 @@ describe("E: opening the app again", () => {
     expect(html).toMatch(/<button class="primary" data-download>Download speech model<\/button>/);
     expect(html).toMatch(/<button class="quiet" data-later>Not now<\/button>/);
     expect(html).toContain("data-warn");
+  });
+});
+
+describe("the editor's address", () => {
+  test("carries the reel's name for the cover while it loads, and keeps the reel in the part the editor reads", () => {
+    const url = editorUrl("http://localhost:4311", "my-clip", "My clip & more");
+    expect(url).toBe("http://localhost:4311/?name=My%20clip%20%26%20more#project/my-clip");
+    expect(new URL(url).hash).toBe("#project/my-clip");
   });
 });

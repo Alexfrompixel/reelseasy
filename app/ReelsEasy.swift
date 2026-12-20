@@ -44,10 +44,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             root.appendChild(smooth);
             return;
           }
+          // The address as it was asked for: Studio rewrites it as it starts. The cover reads it.
+          window.__reelseasyOpen = location.search;
           var css = document.createElement("link");
           css.rel = "stylesheet";
           css.href = "http://127.0.0.1:\(port)/skin.css";
           root.appendChild(css);
+          // Our "Making your reel" or "Opening …" over Studio while it loads.
+          var wait = document.createElement("script");
+          wait.src = "http://127.0.0.1:\(port)/wait.js";
+          root.appendChild(wait);
           document.addEventListener("DOMContentLoaded", function () {
             var js = document.createElement("script");
             js.src = "http://127.0.0.1:\(port)/skin.js";
@@ -92,19 +98,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
-    /// True while the welcome card makes the first reel: quitting then loses it.
-    var makingFirstReel = false
+    /// True while a reel is being made ("Making your reel", or the welcome card's first reel): quitting then loses it.
+    var makingReel = false
 
-    /// Quitting with unsaved changes asks first, and so does quitting while the first reel is being made.
+    /// The page that makes a new reel.
+    var onMakingPage: Bool { web.url?.port == port && web.url?.path == "/making" }
+
+    /// Quitting with unsaved changes asks first, and so does quitting while a reel is being made.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if makingFirstReel {
+        if makingReel {
             let alert = NSAlert()
             alert.alertStyle = .warning
             alert.messageText = "Quit while your reel is being made?"
             alert.informativeText = "You’ll have to start this reel again."
             alert.addButton(withTitle: "Keep going")
             alert.addButton(withTitle: "Quit")
-            return alert.runModal() == .alertFirstButtonReturn ? .terminateCancel : .terminateNow
+            if alert.runModal() == .alertFirstButtonReturn { return .terminateCancel }
+            // Quit: cancel first, so no unfinished reel is left behind.
+            web.callAsyncJavaScript("if (window.reelseasyCancel) await window.reelseasyCancel(true);", arguments: [:], in: nil, in: .page) { _ in
+                NSApp.reply(toApplicationShouldTerminate: true)
+            }
+            return .terminateLater
         }
         guard openSlug != nil else { return .terminateNow }
         leaveProject { ok in NSApp.reply(toApplicationShouldTerminate: ok) }
@@ -192,9 +206,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
     // MARK: Actions
 
+    /// All Reels. While a reel is being made it is Cancel: the reel is thrown away, the video stays as it was.
     @objc func goHome() {
+        if onMakingPage {
+            web.evaluateJavaScript("window.reelseasyCancel ? window.reelseasyCancel() : location.href = '/'")
+            return
+        }
+        // The cover over the editor of a reel that was just made: still its last moment.
+        if let url = web.url, url.port != port,
+           let job = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "making" })?.value,
+           web.url?.fragment?.hasPrefix("project/") == true, isOpeningCover {
+            var back = URLComponents(url: home, resolvingAgainstBaseURL: false)!
+            back.queryItems = [URLQueryItem(name: "cancel", value: job)]
+            web.load(URLRequest(url: back.url!))
+            return
+        }
         leaveProject { ok in if ok { self.web.load(URLRequest(url: home)) } }
     }
+
+    /// True while the cover still shows over a reel's editor (set from didFinish's check).
+    var isOpeningCover = false
     @objc func reloadPage() { web.reload() }
 
     /// Help > Welcome to ReelsEasy: the first-launch steps again.
@@ -235,16 +266,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         }
     }
 
+    /// "Making your reel": the page makes it, shows how far it got, and opens the editor when it is ready.
     func cut(_ path: String) {
-        let name = (path as NSString).lastPathComponent
-        show(message: "Making the first cut of \(name)", detail: "Transcribing it, taking out the pauses and adding captions. This takes up to a minute, then the editor opens.", busy: true)
-        post("api/ingest", ["file": path]) { result, problem in
-            guard let slug = result?["slug"] as? String else {
-                self.show(message: problem ?? "Could not read that clip.")
-                return
-            }
-            self.openReel(slug)
-        }
+        var making = URLComponents(url: home.appendingPathComponent("making"), resolvingAgainstBaseURL: false)!
+        making.queryItems = [URLQueryItem(name: "file", value: path)]
+        web.load(URLRequest(url: making.url!))
     }
 
     /// Opens a reel in the editor.
@@ -316,8 +342,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     }
 
     func openProject(_ path: String) {
-        show(message: "Opening \((path as NSString).lastPathComponent)…", busy: true)
+        // Nothing is being made: only if it takes longer than half a second, the reel's name.
+        var answered = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            if !answered { self.show(message: "Opening \(((path as NSString).lastPathComponent as NSString).deletingPathExtension)", busy: true, bar: false) }
+        }
         post("api/project/open", ["path": path]) { result, problem in
+            answered = true
             if let text = result?["url"] as? String, let url = URL(string: text) {
                 self.web.load(URLRequest(url: url))
             } else {
@@ -395,8 +426,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         case "new": newReel()
         case "open": openDocument()
         case "pick": pickVideo()
-        case "making:1": makingFirstReel = true
-        case "making:0": makingFirstReel = false
+        case "making:1": makingReel = true
+        case "making:0": makingReel = false
         case let text? where text.hasPrefix("edit:"): openReel(String(text.dropFirst("edit:".count)))
         default: break
         }
@@ -409,10 +440,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     }
 
     /// A page of our own while something is on its way (`busy`), or to say what went wrong, with a way back.
-    func show(message: String, detail: String = "", busy: Bool = false) {
+    func show(message: String, detail: String = "", busy: Bool = false, bar: Bool = true) {
         func safe(_ text: String) -> String { text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;") }
         let below = busy
-            ? "<div class=\"track\"><i></i></div>"
+            ? (bar ? "<div class=\"track\"><i></i></div>" : "")
             : "<a href=\"\(home.absoluteString)\">All reels</a>"
         // Colours: TOKENS in scripts/lib/theme.ts.
         web.loadHTMLString("""
@@ -476,6 +507,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         if openSlug == nil { window.title = "ReelsEasy" }
         refreshStatus()
+        watchCover()
+    }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        // Off "Making your reel" (to the editor, or anywhere): nothing is being made here any more.
+        if webView.url?.port != port || webView.url?.path != "/making" { makingReel = false }
+    }
+
+    /// While our cover shows over a new reel's editor, All Reels still cancels it.
+    func watchCover() {
+        guard web.url?.port != port else { isOpeningCover = false; return }
+        web.evaluateJavaScript("!!document.querySelector('.re-making')") { value, _ in
+            self.isOpeningCover = value as? Bool ?? false
+            if self.isOpeningCover { DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { self.watchCover() } }
+        }
     }
 
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {

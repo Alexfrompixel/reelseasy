@@ -93,6 +93,10 @@ describe("Making your reel", () => {
     expect(html).toMatch(/prefers-reduced-motion: reduce\)[^}]*\{[^}]*transition: none/);
   });
 
+  test("the panel that isn't showing is really hidden, so it can't cover the other", () => {
+    expect(html).toContain(".re-making[hidden] { display: none; }");
+  });
+
   test("Escape cancels, Return runs the main button, and cancelling asks nothing", () => {
     expect(html).toContain('"Escape"');
     expect(html).toContain('"Enter"');

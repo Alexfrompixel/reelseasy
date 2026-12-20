@@ -142,3 +142,11 @@ describe("controlsCss", () => {
     expect(controlsCss()).not.toMatch(/#[0-9a-f]{3,6}/i);
   });
 });
+
+describe("the editor's own loading screen", () => {
+  test("is hidden: our screen shows there instead, so \"Connecting to project…\" and its blue dot never appear", () => {
+    const css = studioSkinCss();
+    expect(css).toContain('[role="status"]:has(> .animate-pulse.rounded-full)');
+    expect(css).toContain('[role="status"]:has(> .animate-spin.rounded-full)');
+  });
+});

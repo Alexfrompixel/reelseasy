@@ -90,6 +90,8 @@ export function studioSkinCss(): string {
   return `html[data-theme], html { color-scheme: dark !important; ${vars} }
 html, body { background: ${TOKENS.bg} !important; }
 [data-reelseasy-hidden] { display: none !important; }
+/* Studio's own loading screens ("Connecting to project…" with a blue dot, "Waiting for preview server…"): our cover (/wait.js) says it instead. */
+[role="status"]:has(> .animate-pulse.rounded-full), [role="status"]:has(> .animate-spin.rounded-full) { visibility: hidden !important; }
 ${HELPER_ROWS} { visibility: hidden !important; }
 [data-reelseasy-tidying] [role="menu"] { opacity: 0 !important; }
 ::selection { background: color-mix(in oklab, ${TOKENS.accent} 45%, transparent); }
