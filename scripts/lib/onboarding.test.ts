@@ -217,3 +217,18 @@ describe("B: connecting an AI", () => {
     expect(script(onboardingHtml({ tools: { claude: false, codex: false } }))).toContain("Still not found. If you just installed one, open it once, then check again.");
   });
 });
+
+describe("Connect AI from the start screen (?welcome&connect#ai)", () => {
+  const page = onboardingHtml({ tools: { claude: true, codex: false }, last: "claude" });
+
+  test("comes back to the start screen after connecting, instead of going on to All set", () => {
+    expect(page).toContain('new URLSearchParams(location.search).has("connect")');
+    expect(page).toMatch(/if \(connectOnly\) return void \(location\.href = "\/"\)/);
+  });
+
+  test("Not now goes back without forgetting an AI that was connected; with none chosen it is remembered as no AI", () => {
+    expect(page).toContain('const chosenBefore = "claude"');
+    expect(page).toContain("connectOnly && chosenBefore");
+  });
+
+});

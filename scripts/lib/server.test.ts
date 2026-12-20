@@ -33,10 +33,9 @@ describe("launcherHtml", () => {
     expect(html).toContain('data-project="/p/draft.reelseasy"');
   });
 
-  test("marks a project with unsaved changes, and offers New reel and Open", () => {
+  test("marks a project with unsaved changes, and offers New reel", () => {
     expect(html).toContain('<span class="state unsaved">Unsaved changes</span>');
     expect(html).toContain('data-file="new"');
-    expect(html).toContain('data-file="open"');
   });
 
   test("has no inbox list: clips come in through New reel", () => {
@@ -51,22 +50,11 @@ describe("launcherHtml", () => {
     expect(html).toContain("Exported");
   });
 
-  test("asks once which AI the user edits with, and afterwards offers a button to start it", () => {
+  test("never asks about the AI on the start screen: Connect AI opens the welcome's AI step", () => {
     const tools = { claude: true, codex: false };
-    const first = launcherHtml([], { asked: false, tools });
-    expect(first).toContain("data-setup");
-    expect(first).toContain('data-assistant="claude"');
-    expect(first).toContain('data-assistant="codex"');
-    expect(first).toContain('data-assistant="none"');
-    expect(first).toContain("ChatGPT");
-    const chosen = launcherHtml([], { asked: true, assistant: "claude", tools });
-    expect(chosen).not.toContain("data-setup");
-    expect(chosen).toMatch(/<button[^>]*data-assistant="claude"[^>]*>Ask Claude<\/button>/);
-    const declined = launcherHtml([], { asked: true, assistant: "none", tools });
-    expect(declined).not.toContain("data-setup");
-    expect(declined).toContain('data-assistant="reset"');
-    // Pages built without the setting (older callers) simply do not ask.
-    expect(launcherHtml([])).not.toContain("data-setup");
+    for (const page of [launcherHtml([], { asked: false, tools }), launcherHtml([], { asked: true, assistant: "none", tools }), launcherHtml([])]) {
+      expect(page).not.toContain("data-setup");
+    }
   });
 
   test("the note in the editor after an upload says the same in a sentence", () => {
@@ -198,11 +186,11 @@ describe("the app's requests", () => {
     expect((await call("/thumb/..%2F..%2Fsecret.jpg")).status).toBe(404);
   });
 
-  test("the first page asks about the AI until the user answers", async () => {
-    expect(await (await call("/")).text()).toContain("data-setup");
+  test("the first page offers Connect AI until the user picks one", async () => {
+    expect(await (await call("/")).text()).toContain("Connect AI");
     expect((await post("/api/assistant", { choice: "claude" }, {})).status).toBe(403);
     expect((await post("/api/assistant", { choice: "siri" })).status).toBe(400);
-    expect(await (await call("/")).text()).toContain("data-setup");
+    expect(await (await call("/")).text()).toContain("Connect AI");
   });
 
   test("choosing an assistant remembers it and starts it in the reel folder", async () => {
@@ -221,10 +209,10 @@ describe("the app's requests", () => {
 
   test("saying no is remembered too, and the question can be brought back", async () => {
     await post("/api/assistant", { choice: "none" });
-    expect(await (await call("/")).text()).not.toContain("data-setup");
+    expect(await (await call("/")).text()).toContain("Connect AI");
     expect(launched).toHaveLength(2);
     await post("/api/assistant", { choice: "reset" });
-    expect(await (await call("/")).text()).toContain("data-setup");
+    expect(await (await call("/")).text()).toContain("Connect AI");
   });
 
   test("unknown paths are 404", async () => {
@@ -297,18 +285,19 @@ describe("the first launch", () => {
     expect(await page()).not.toContain('data-step="welcome"');
   });
 
-  test("someone with reels goes to them, with the AI question above", async () => {
+  test("someone with reels goes to them, with Connect AI in the header", async () => {
     mkdirSync(join(root, "reels", "demo"), { recursive: true });
     await Bun.write(join(root, "reels", "demo", "edit.json"), "{}");
     expect(await page()).not.toContain('data-step="welcome"');
-    expect(await page()).toContain("data-setup");
+    expect(await page()).toContain("Connect AI");
   });
 
   test("choosing an assistant in the welcome only remembers it: Terminal stays closed", async () => {
     expect((await post("/api/assistant", { choice: "codex", open: false })).status).toBe(200);
     expect(launched).toHaveLength(0);
     await post("/api/welcome");
-    expect(await page()).toContain("Ask Codex");
+    // Codex isn't on this pretend Mac, so the header offers to reconnect it.
+    expect(await page()).toContain("Reconnect Codex");
   });
 
   test("the start screen can tell when its list is out of date, and when the server was restarted", async () => {
@@ -352,7 +341,7 @@ describe("the first launch", () => {
     await post("/api/welcome");
     await post("/api/assistant", { choice: "reset" });
     expect(await page()).not.toContain('data-step="welcome"');
-    expect(await page()).toContain("data-setup");
+    expect(await page()).toContain("Connect AI");
   });
 
   test("with nothing to download the step is left out and the request says so", async () => {
@@ -732,4 +721,179 @@ describe("the editor's address", () => {
     expect(url).toBe("http://localhost:4311/?name=My%20clip%20%26%20more#project/my-clip");
     expect(new URL(url).hash).toBe("#project/my-clip");
   });
+});
+
+describe("the start screen: one blue button, everything else quiet", () => {
+  const tools = { claude: true, codex: true };
+  const reel = { slug: "a", name: "Morning talk", path: "/p/a.reelseasy", built: true, rendered: false, modified: 1, seconds: 20, pieces: 4 };
+  /** The page outside the reel cards. */
+  const outside = (html: string) => html.replace(/<ul class="reels">[\s\S]*?<\/ul>/, "").replace(/<script>[\s\S]*<\/script>/, "").replace(/<style>[\s\S]*?<\/style>/, "");
+  const blue = (html: string) => (outside(html).match(/<button[^>]*class="primary"/g) ?? []).length;
+  const header = (html: string) => html.slice(html.indexOf('<header class="bar">'), html.indexOf("</header>"));
+
+  test("gone from the start screen: Open…, Change, Set up AI editing and the small text", () => {
+    for (const page of [
+      launcherHtml([reel], { asked: true, assistant: "claude", tools }),
+      launcherHtml([reel], { asked: true, assistant: "none", tools }),
+      launcherHtml([], { asked: false, tools }),
+    ]) {
+      expect(page).not.toContain("Open…");
+      expect(page).not.toContain(">Change<");
+      expect(page).not.toContain("Set up AI editing");
+      expect(page).not.toContain("No account, no upload");
+    }
+  });
+
+  test("4: reels, no AI: Connect AI in quiet text, New reel the only blue button", () => {
+    const page = launcherHtml([reel], { asked: true, assistant: "none", tools });
+    expect(header(page)).toMatch(/<button class="quiet" data-connect-ai>Connect AI<\/button>/);
+    expect(page).toMatch(/<h1>Recent reels[\s\S]*?<button class="primary" data-file="new">New reel<\/button>/);
+    expect(blue(page)).toBe(1);
+    expect(header(launcherHtml([reel], { asked: false, tools }))).toContain("Connect AI");
+  });
+
+  test("4a: reels, AI connected: a grey split button, Ask Claude and an arrow; Ask Codex for Codex", () => {
+    const page = launcherHtml([reel], { asked: true, assistant: "claude", tools, label: "Claude Code connected" });
+    const top = header(page);
+    expect(top).toMatch(/<button data-assistant="claude">Ask Claude<\/button>/);
+    expect(top).toContain('aria-label="More options for Claude"');
+    expect(top).toContain('aria-haspopup="menu"');
+    expect(top).toContain('aria-expanded="false"');
+    expect(top).not.toContain("primary");
+    expect(blue(page)).toBe(1);
+    const codex = header(launcherHtml([reel], { asked: true, assistant: "codex", tools, label: "Codex connected" }));
+    expect(codex).toContain(">Ask Codex</button>");
+    expect(codex).toContain('aria-label="More options for Codex"');
+  });
+
+  test("4b: the arrow's menu: the status with a check, a divider, Change AI and Disconnect", () => {
+    const top = header(launcherHtml([reel], { asked: true, assistant: "claude", tools, label: "Claude Code connected" }));
+    expect(top).toMatch(/role="menu"[^>]*hidden/);
+    expect(top).toMatch(/<svg[^>]*>[\s\S]*?<\/svg>\s*Claude Code connected/);
+    expect(top).not.toMatch(/<button[^>]*>[^<]*Claude Code connected/);
+    expect(top).toContain('role="separator"');
+    expect(top).toMatch(/<button role="menuitem" data-change-ai>Change AI<\/button>/);
+    expect(top).toMatch(/<button role="menuitem" data-disconnect>Disconnect<\/button>/);
+  });
+
+  test("4c: the AI stopped working: Reconnect Claude, in grey, instead of Ask", () => {
+    const page = launcherHtml([reel], { asked: true, assistant: "claude", tools, label: "Claude Code connected", broken: true });
+    expect(header(page)).toMatch(/<button class="quiet" data-reconnect>Reconnect Claude<\/button>/);
+    expect(header(page)).not.toContain("Ask Claude");
+    expect(blue(page)).toBe(1);
+    expect(header(launcherHtml([reel], { asked: true, assistant: "codex", tools, broken: true }))).toContain("Reconnect Codex");
+  });
+
+  test("4d: no reels, no AI: Drop a video to start, Choose a video in blue, no Recent reels and no New reel", () => {
+    const page = launcherHtml([], { asked: true, assistant: "none", tools });
+    expect(page).toContain("Drop a video to start");
+    expect(page).toContain("ReelsEasy cuts the pauses and writes the captions");
+    expect(page).toMatch(/<button class="primary" data-file="new">Choose a video<\/button>/);
+    expect(page).not.toContain("Recent reels");
+    expect(page).not.toContain(">New reel<");
+    expect(header(page)).toContain("Connect AI");
+    expect(blue(page)).toBe(1);
+  });
+
+  test("4e: no reels, AI connected: Claude connected with the same menu, and no Ask", () => {
+    const page = launcherHtml([], { asked: true, assistant: "claude", tools, label: "Claude Code connected" });
+    const top = header(page);
+    expect(top).toMatch(/aria-haspopup="menu"[^>]*>Claude connected/);
+    expect(top).not.toContain("Ask Claude");
+    expect(top).toContain("Change AI");
+    expect(top).toContain("Disconnect");
+    expect(blue(page)).toBe(1);
+  });
+
+  test("before the speech model is there, Download is the only blue button", () => {
+    const downloading = { state: "idle" as const, items: [{ name: "speech", bytes: 100, received: 0 }] };
+    for (const reels of [[reel], []]) {
+      const page = launcherHtml(reels, { asked: true, assistant: "none", tools }, downloading as never);
+      expect(page).toContain("data-download");
+      expect(page).not.toContain('data-file="new"');
+      expect(blue(page)).toBe(1);
+    }
+  });
+
+  test("keyboard: the menu opens on the arrow, moves with the arrow keys, closes on Escape or a click outside", () => {
+    const page = launcherHtml([reel], { asked: true, assistant: "claude", tools, label: "Claude Code connected" });
+    for (const key of ['"Escape"', '"ArrowDown"', '"ArrowUp"']) expect(page).toContain(key);
+    expect(page).toContain("aria-expanded");
+  });
+
+  test("a video dropped anywhere starts a new reel, through the same checks as the welcome", () => {
+    const page = launcherHtml([reel], { asked: true, assistant: "none", tools });
+    expect(page).toContain('"drop"');
+    expect(page).toContain("/api/clip/upload");
+    expect(page).toContain("/api/clip/check");
+    expect(page).toContain("/making?file=");
+  });
+});
+
+describe("the AI on the start screen", () => {
+  let root: string;
+  const call = (app: ReturnType<typeof createApp>, path: string, body?: unknown) =>
+    app.handle(new Request(`http://127.0.0.1:4310${path}`, body === undefined ? undefined : { method: "POST", body: JSON.stringify(body), headers: { "X-Reel-Editor": "1" } }));
+  const start = (extra: NonNullable<Parameters<typeof createApp>[0]> = {}) =>
+    createApp({ root, projects: join(root, "Movies"), launch: () => {}, findTool: (c) => (c === "claude" ? "/bin/claude" : undefined), findClaudeApp: () => undefined, ...extra });
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), "reel-start-"));
+    writeFileSync(join(root, ".reelseasy.json"), JSON.stringify({ welcomed: true, asked: true, assistant: "claude" }));
+    // One reel, so the header has something to ask about.
+    mkdirSync(join(root, "reels", "demo"), { recursive: true });
+    writeFileSync(join(root, "reels", "demo", "edit.json"), "{}");
+  });
+  afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+  test("Disconnect forgets the choice at once, and never signs anyone out", async () => {
+    let signedOut = false;
+    const app = start({ claudeAccount: () => ({ status: async () => ({ signedIn: true }), login: () => {}, logout: () => void (signedOut = true) }) as never });
+    expect(await (await call(app, "/")).text()).toContain("Ask Claude");
+    expect((await call(app, "/api/assistant", { choice: "disconnect" })).status).toBe(200);
+    const page = await (await call(app, "/")).text();
+    expect(page).toContain("Connect AI");
+    expect(page).not.toContain("Ask Claude");
+    expect(signedOut).toBe(false);
+    app.close();
+  });
+
+  test("Claude Code signed out shows Reconnect; Reconnect says whether it works again", async () => {
+    let signedIn = false;
+    const app = start({ claudeAccount: () => ({ status: async () => ({ signedIn }), login: () => {} }) });
+    expect(await (await call(app, "/")).text()).toContain("Reconnect Claude");
+    expect(await (await call(app, "/api/ai/reconnect", {})).json()).toEqual({ ok: false });
+    signedIn = true;
+    expect(await (await call(app, "/api/ai/reconnect", {})).json()).toEqual({ ok: true });
+    expect(await (await call(app, "/")).text()).toContain("Ask Claude");
+    app.close();
+  });
+
+  test("with the Claude app the status says Claude connected and can't break; Codex breaks only when it's gone", async () => {
+    const withApp = start({ findClaudeApp: () => "/Applications/Claude.app", claudeAccount: () => ({ status: async () => ({ signedIn: false }), login: () => {} }) });
+    const page = await (await call(withApp, "/")).text();
+    expect(page).toContain("Claude connected");
+    expect(page).toContain("Ask Claude");
+    withApp.close();
+    writeFileSync(join(root, ".reelseasy.json"), JSON.stringify({ welcomed: true, asked: true, assistant: "codex" }));
+    const gone = start({ findTool: () => undefined });
+    expect(await (await call(gone, "/")).text()).toContain("Reconnect Codex");
+    gone.close();
+  });
+
+  test("a sign-in check that never answers doesn't hold up the start screen", async () => {
+    const app = start({ claudeAccount: () => ({ status: () => new Promise(() => {}), login: () => {} }) });
+    const began = Date.now();
+    expect((await call(app, "/")).status).toBe(200);
+    expect(Date.now() - began).toBeLessThan(4000);
+    app.close();
+  }, 8000);
+});
+
+test("the start screen's drop only takes names that end in .mov, .mp4 or .m4v", () => {
+  const page = launcherHtml([], { asked: true, assistant: "none", tools: { claude: false, codex: false } });
+  const pattern = page.match(/const isVideo = \(name\) => \/(.+)\/i\.test/)![1]!;
+  const isVideo = (name: string) => new RegExp(pattern, "i").test(name);
+  expect(isVideo("Talk.MOV")).toBe(true);
+  expect(isVideo("clip.m4v")).toBe(true);
+  expect(isVideo("notes-mov")).toBe(false);
 });

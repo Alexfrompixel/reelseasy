@@ -14,7 +14,7 @@ import { editorWaitJs, makingHtml, percentAt, stageOf, type MakeStage } from "./
 import { ASSISTANTS, claudeAccount, claudeAppLink, type ClaudeAccount, findClaudeApp, findTool, isAssistant, prepareLauncher, readSettings, writeSettings, type AssistantId, type Settings } from "./assistant";
 import { BRAND, controlsCss, previewTuningJs, studioSkinCss, studioSkinJs, tokensCss } from "./theme";
 import { waiting, type Downloads, type DownloadView } from "./downloads";
-import { downloadJs, missingModelHtml, onboardingHtml, size } from "./onboarding";
+import { downloadJs, MESSAGES, missingModelHtml, onboardingHtml, size } from "./onboarding";
 import { EXTENSION, forgetProject, isDirty, listProjects, nameOf, openProject, projectOf, projectsDir, revertProject, saveProject, saveProjectAs, uniqueSlug } from "./document";
 
 const VIDEO = new Set([".mov", ".mp4", ".m4v"]);
@@ -30,24 +30,45 @@ const length = (seconds: number) => {
   return whole >= 60 ? `${Math.floor(whole / 60)} min ${whole % 60} s` : `${whole} s`;
 };
 
-/** What the page needs to know about editing by chat: has the user answered, with what, and which tools are on this Mac. */
-export type AssistantView = { asked: boolean; assistant?: Settings["assistant"]; tools: Record<AssistantId, boolean> };
+/**
+ * What the page needs to know about editing by chat: has the user answered, with what, and which tools are on this Mac.
+ * `label` is the menu's status ("Claude Code connected"); `broken` means the chosen AI stopped working (see `aiHealth`).
+ */
+export type AssistantView = { asked: boolean; assistant?: Settings["assistant"]; tools: Record<AssistantId, boolean>; label?: string; broken?: boolean };
 
 const ASK: Record<AssistantId, string> = { claude: "Ask Claude", codex: "Ask Codex" };
 
-/** The first-launch question, shown until it is answered. */
-function setupCard(ai: AssistantView): string {
-  const found = (Object.keys(ASSISTANTS) as AssistantId[]).filter((id) => ai.tools[id]).map((id) => ASSISTANTS[id].name);
-  return `<section class="setup glass" data-setup>
-      <h2>Do you edit with an AI?</h2>
-      <p>${BRAND} has no AI of its own. If you use Claude Code or Codex, the coding agent from the makers of ChatGPT, it can edit your reels when you tell it what you want. Pick one and it opens on your reel folder, ready to go.</p>
-      <div class="actions">
-        <button class="primary" data-assistant="claude">${ASSISTANTS.claude.label}</button>
-        <button data-assistant="codex">${ASSISTANTS.codex.label}</button>
-        <button class="quiet" data-assistant="none">Not now</button>
-      </div>
-      <p class="found">${found.length ? `Found on this Mac: ${found.join(" and ")}.` : "Neither is on this Mac yet. Pick one and you are shown where to get it."}</p>
-    </section>`;
+const NAME: Record<AssistantId, string> = { claude: "Claude", codex: "Codex" };
+
+/** The welcome's messages about a video, for one dropped on the start screen. */
+const dropMessages = () => ({
+  V2: { ...MESSAGES.V2, text: MESSAGES.V2.text.replace("[FORMATS]", FORMATS) },
+  V3: MESSAGES.V3,
+  V4: MESSAGES.V4,
+  V7: MESSAGES.V7,
+});
+const CHECK_ICON = `<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const ARROW_ICON = `<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+
+/**
+ * The AI at the right of the header: Connect AI (none chosen), Reconnect (it
+ * stopped working), else a split button, Ask and an arrow with a menu, or with
+ * no reel to ask about yet, "Claude connected" and the same menu.
+ */
+function aiHeader(ai: AssistantView | undefined, hasReels: boolean): string {
+  const chosen = ai?.asked && isAssistant(ai.assistant) ? ai.assistant : undefined;
+  if (!chosen) return `<div class="ai"><button class="quiet" data-connect-ai>Connect AI</button></div>`;
+  const name = NAME[chosen];
+  if (ai!.broken) return `<div class="ai"><button class="quiet" data-reconnect>Reconnect ${name}</button></div>`;
+  const menu = `<div class="menu glass" role="menu" aria-label="${name}" data-ai-menu hidden>
+      <div class="menu-status">${CHECK_ICON} ${esc(ai!.label ?? `${name} connected`)}</div>
+      <div class="menu-line" role="separator"></div>
+      <button role="menuitem" data-change-ai>Change AI</button>
+      <button role="menuitem" data-disconnect>Disconnect</button>
+    </div>`;
+  return hasReels
+    ? `<div class="ai split"><button data-assistant="${chosen}">${ASK[chosen]}</button><button class="more" data-more aria-label="More options for ${name}" aria-haspopup="menu" aria-expanded="false">${ARROW_ICON}</button>${menu}</div>`
+    : `<div class="ai"><button data-more aria-haspopup="menu" aria-expanded="false">${name} connected ${ARROW_ICON}</button>${menu}</div>`;
 }
 
 /** A recent project file as the start screen shows it. */
@@ -81,12 +102,6 @@ export function firstCutNote(f: CutFacts): string | undefined {
 
 export function launcherHtml(reels: ProjectCard[], ai?: AssistantView, downloads?: DownloadView, changes?: Changes): string {
   const fetching = waiting(downloads);
-  const chosen = ai?.asked && isAssistant(ai.assistant) ? ai.assistant : undefined;
-  const aiButtons = !ai?.asked
-    ? ""
-    : chosen
-      ? `<button class="primary" data-assistant="${chosen}">${ASK[chosen]}</button><button class="quiet" data-assistant="reset">Change</button>`
-      : `<button class="quiet" data-assistant="reset">Set up AI editing</button>`;
   const state = (r: ProjectCard) => (r.dirty ? "Unsaved changes" : r.rendered ? "Exported" : r.built ? "Not exported yet" : "New");
   const facts = (r: ProjectCard) =>
     [r.seconds ? length(r.seconds) : "", r.pieces ? `${r.pieces} ${r.pieces === 1 ? "piece" : "pieces"}` : ""].filter(Boolean).join(" · ");
@@ -111,11 +126,11 @@ export function launcherHtml(reels: ProjectCard[], ai?: AssistantView, downloads
       </li>`,
     )
     .join("\n");
+  // Until the speech model is there, Download is the one blue button: nothing can be made yet.
   const noReels = `<div class="empty">
-      <h2>Your reels will be here</h2>
-      <p>Pick a clip of someone talking, filmed upright. ${BRAND} cuts the pauses, adds captions and opens it in the editor.</p>
-      <button class="primary" data-file="new">New reel</button>
-      <p class="hint">Or drop a clip on the ${BRAND} icon in the Dock.</p>
+      <h2>Drop a video to start</h2>
+      <p>${BRAND} cuts the pauses and writes the captions</p>
+      ${fetching ? "" : '<button class="primary" data-file="new">Choose a video</button>'}
     </div>`;
 
   return `<!doctype html>
@@ -138,7 +153,17 @@ export function launcherHtml(reels: ProjectCard[], ai?: AssistantView, downloads
     -webkit-backdrop-filter: blur(24px) saturate(1.5); backdrop-filter: blur(24px) saturate(1.5); border-bottom: 1px solid var(--line); }
   .bar img { width: 32px; height: 32px; display: block; }
   .bar .name { font-size: 17px; font-weight: 700; letter-spacing: -0.01em; }
-  .bar .note { margin-left: auto; color: var(--muted); font-size: 13px; }
+  .bar .ai { margin-left: auto; position: relative; display: flex; }
+  .bar .ai button svg { vertical-align: -1px; }
+  .split > button:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+  .split > .more { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: 0; padding: 0 10px; }
+  .menu { position: absolute; right: 0; top: calc(100% + 6px); min-width: 220px; padding: 6px; border-radius: 12px; display: grid; background: var(--panel); }
+  .menu[hidden] { display: none; }
+  .menu button { justify-content: flex-start; text-align: left; border-color: transparent; background: transparent; font-weight: 500; }
+  .menu button:hover, .menu button:focus-visible { background: rgba(255, 255, 255, 0.08); }
+  .menu-status { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 14px; color: var(--muted); font-size: 13px; }
+  .menu-status svg { color: #8fe6b8; }
+  .menu-line { height: 1px; margin: 4px 6px; background: var(--line-strong); }
   .layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; align-items: start; padding: 28px 24px; max-width: 1480px; margin: 0 auto; }
   h1 { font-size: 24px; font-weight: 700; letter-spacing: -0.02em; margin: 0 0 16px; }
   h1 span, h2 span { color: var(--muted); font-weight: 500; margin-left: 6px; }
@@ -171,7 +196,6 @@ export function launcherHtml(reels: ProjectCard[], ai?: AssistantView, downloads
   .empty h2 { font-size: 22px; letter-spacing: -0.02em; color: var(--ink); margin: 0 0 8px; }
   .empty p { margin: 0 0 22px; max-width: 46ch; font-size: 15px; text-wrap: pretty; }
   .empty button { height: 40px; padding: 0 20px; font-size: 15px; }
-  .empty .hint { font-size: 13px; margin: 14px 0 0; }
   .meter { height: 8px; border-radius: 4px; background: var(--raised); overflow: hidden; margin-bottom: 16px; max-width: 520px; }
   .meter i { display: block; height: 100%; background: var(--accent); transform: scaleX(var(--done, 0)); transform-origin: left; transition: transform 0.5s linear; }
   [data-fetch-line] { font-variant-numeric: tabular-nums; }
@@ -192,18 +216,15 @@ export function launcherHtml(reels: ProjectCard[], ai?: AssistantView, downloads
 <header class="bar">
   <img src="/brand/icon.png" alt="" onerror="this.remove()">
   <span class="name">${BRAND}</span>
-  <span class="note">Everything stays on this Mac. No account, no upload.</span>
-  ${aiButtons}
+  ${aiHeader(ai, reels.length > 0)}
 </header>
 <div class="layout">
   <main>
     ${fetching ? downloadCard(downloads) : ""}
-    ${ai && !ai.asked ? setupCard(ai) : ""}
-    <div class="head">
-      <h1>Recent reels<span>${reels.length || ""}</span></h1>
-      <button data-file="open">Open…</button>
-      ${reels.length ? '<button class="primary" data-file="new">New reel</button>' : ""}
-    </div>
+    ${reels.length ? `<div class="head">
+      <h1>Recent reels<span>${reels.length}</span></h1>
+      ${fetching ? "" : '<button class="primary" data-file="new">New reel</button>'}
+    </div>` : ""}
     ${reels.length ? `<ul class="reels">${reelCards}</ul>` : noReels}
   </main>
 </div>
@@ -234,20 +255,17 @@ export function launcherHtml(reels: ProjectCard[], ai?: AssistantView, downloads
     const fresh = page.querySelector(".layout > main");
     if (working || !fresh) return;
     document.querySelector(".layout > main").replaceWith(fresh);
+    // The header follows: a first reel brings the split button. Not while its menu is open.
+    if (!menuOpen()) document.querySelector("header.bar").replaceWith(page.querySelector("header.bar"));
     seen = now;
   }
   const again = () => refresh().catch(() => {}).then(() => setTimeout(again, 2000));
   setTimeout(again, 2000);
   // Until the first-run download is done there is nothing to make a reel with.
   const fetching = document.querySelector("[data-fetch]");
-  const newReel = document.querySelectorAll('[data-file="new"]');
   function showDownload(view, sum) {
-    if (view.state === "done") {
-      fetching.remove();
-      newReel.forEach((b) => (b.disabled = false));
-      return say("Downloaded. Pick a clip to make your first reel.");
-    }
-    newReel.forEach((b) => (b.disabled = true));
+    // Done: the page again, with New reel back as its one blue button.
+    if (view.state === "done") return location.reload();
     const busy = view.state === "downloading", button = fetching.querySelector(".actions button");
     fetching.querySelector(".meter i").style.setProperty("--done", sum.got / sum.all);
     button.hidden = busy;
@@ -280,15 +298,101 @@ export function launcherHtml(reels: ProjectCard[], ai?: AssistantView, downloads
       await post("/api/reveal", { slug: b.dataset.render });
     });
     if (b.dataset.reveal) act(b, "", () => post("/api/reveal", { slug: b.dataset.reveal }));
+    if ("connectAi" in b.dataset || "changeAi" in b.dataset) location.href = CONNECT;
+    if ("more" in b.dataset) return menuOpen() ? closeMenu(true) : openMenu();
+    if ("disconnect" in b.dataset) act(b, "", async () => {
+      closeMenu();
+      await post("/api/assistant", { choice: "disconnect" });
+      await swapHeader("[data-connect-ai]");
+    });
+    if ("reconnect" in b.dataset) act(b, "", async () => {
+      const r = await post("/api/ai/reconnect", {});
+      if (!r.ok) return void (location.href = CONNECT);
+      await swapHeader("[data-assistant], [data-more]");
+    });
     if (b.dataset.assistant) act(b, "", async () => {
       const choice = b.dataset.assistant;
       const r = await post("/api/assistant", { choice });
-      if (choice === "none" || choice === "reset") return location.reload();
-      const setup = document.querySelector("section.setup");
-      if (setup) setup.remove();
       say(r.where === "app" ? "The Claude app is opening. Allow the folder, finish the sentence and press Return. For example: make the captions yellow."
         : r.where === "terminal" ? r.name + " is opening in Terminal, in your reel folder. Tell it which reel, and what to change."
         : r.name + " is not on this Mac yet. The page to get it is opening in your browser.");
+    });
+  });
+
+  // The AI: Connect AI and Change AI open the welcome's AI step, which comes back here when it is done.
+  const CONNECT = "/?welcome&connect#ai";
+  async function swapHeader(focus) {
+    const page = new DOMParser().parseFromString(await (await fetch("/")).text(), "text/html");
+    document.querySelector("header.bar").replaceWith(page.querySelector("header.bar"));
+    // Focus once the page is no longer busy: a button that is still being enabled won't take it.
+    setTimeout(() => {
+      const next = document.querySelector("header.bar " + focus.split(", ").join(", header.bar "));
+      if (next) next.focus();
+    }, 0);
+  }
+  // The arrow's menu: Escape, a click outside or Tab closes it; the arrow keys move through it.
+  const menu = () => document.querySelector("[data-ai-menu]");
+  const menuOpen = () => Boolean(menu() && !menu().hidden);
+  const items = () => [...menu().querySelectorAll('[role="menuitem"]')];
+  function openMenu() {
+    menu().hidden = false;
+    document.querySelector("[data-more]").setAttribute("aria-expanded", "true");
+    items()[0].focus();
+  }
+  function closeMenu(focusBack) {
+    if (!menuOpen()) return;
+    menu().hidden = true;
+    const more = document.querySelector("[data-more]");
+    more.setAttribute("aria-expanded", "false");
+    if (focusBack) more.focus();
+  }
+  document.addEventListener("mousedown", (event) => {
+    if (menuOpen() && !event.target.closest(".ai")) closeMenu();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.target.matches("[data-more]") && event.key === "ArrowDown" && !menuOpen()) { event.preventDefault(); return openMenu(); }
+    if (!menuOpen()) return;
+    const list = items(), at = list.indexOf(document.activeElement);
+    if (event.key === "Escape") { event.preventDefault(); closeMenu(true); }
+    if (event.key === "Tab") closeMenu();
+    if (event.key === "ArrowDown") { event.preventDefault(); list[(at + 1) % list.length].focus(); }
+    if (event.key === "ArrowUp") { event.preventDefault(); list[(at - 1 + list.length) % list.length].focus(); }
+  });
+
+  // A video dropped anywhere starts a new reel, after the same checks as on the welcome.
+  const MESSAGES = ${JSON.stringify(dropMessages())};
+  const isVideo = (name) => /\\.(mov|mp4|m4v)$/i.test(name);
+  const hasFiles = (event) => event.dataTransfer && [...event.dataTransfer.types].includes("Files");
+  const tell = (id, use) => {
+    const m = MESSAGES[id];
+    say(m.title + ". " + m.text, "error");
+    if (use) {
+      const b = document.createElement("button");
+      b.className = "quiet";
+      b.textContent = MESSAGES.V7.main;
+      b.addEventListener("click", () => (location.href = "/making?file=" + encodeURIComponent(use)));
+      status.append(b);
+    }
+  };
+  document.addEventListener("dragover", (event) => { if (hasFiles(event)) event.preventDefault(); });
+  document.addEventListener("drop", async (event) => {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    if (working || document.querySelector("[data-fetch]")) return;
+    const files = [...event.dataTransfer.files];
+    if (files.length > 1) return tell("V3");
+    const file = files[0];
+    if (!file) return;
+    if (!isVideo(file.name)) return tell("V2");
+    act(null, "", async () => {
+      const sent = await fetch("/api/clip/upload", { method: "POST", headers: { "X-Reel-Editor": "1", "X-Name": encodeURIComponent(file.name) }, body: file })
+        .then((r) => (r.ok ? r.json() : null), () => null);
+      if (!sent) return tell("V2");
+      const r = await post("/api/clip/check", { file: sent.file }).catch(() => null);
+      if (!r || r.problem === "format") return tell("V2");
+      if (r.problem === "sound") return tell("V4");
+      if (r.problem === "wide") return tell("V7", sent.file);
+      location.href = "/making?file=" + encodeURIComponent(sent.file);
     });
   });
 </script>
@@ -419,6 +523,25 @@ export function createApp(opts: AppOptions = {}) {
     const settings = readSettings(root);
     return { asked: settings.asked === true, assistant: settings.assistant, tools: { claude: Boolean(claudeApp() ?? tool("claude")), codex: Boolean(tool("codex")) } };
   }
+  /**
+   * Whether the chosen AI still works, the way Ask would start it. ReelsEasy holds no connection of its own:
+   * - Claude with the Claude app: Ask opens the app, which signs in by itself, so it can't be seen to break.
+   * - Claude Code: broken when signed out (`claude auth status`, only `loggedIn`) or no longer on this Mac.
+   * - Codex: broken only when it is no longer on this Mac; its sign-in can't be asked.
+   * A check that doesn't answer in 3 s counts as working: the start screen never waits on it.
+   */
+  async function aiHealth(): Promise<AssistantView> {
+    const view = assistantView();
+    const id = view.asked && isAssistant(view.assistant) ? view.assistant : undefined;
+    if (id === "codex") return { ...view, label: "Codex connected", broken: !tool(ASSISTANTS.codex.command) };
+    if (id !== "claude") return view;
+    if (claudeApp()) return { ...view, label: "Claude connected", broken: false };
+    const cli = tool(ASSISTANTS.claude.command);
+    if (!cli) return { ...view, label: "Claude Code connected", broken: true };
+    const timeout = new Promise<{ signedIn: null }>((resolve) => setTimeout(() => resolve({ signedIn: null }), 3000));
+    const { signedIn } = await Promise.race([accountOf(cli).status().catch(() => ({ signedIn: null })), timeout]);
+    return { ...view, label: "Claude Code connected", broken: signedIn === false };
+  }
   const editors = new Map<string, Editor>();
   /** Notes for reels just uploaded, shown once when their editor opens. Kept ten minutes. */
   const notes = new Map<string, { text: string; at: number }>();
@@ -529,13 +652,14 @@ export function createApp(opts: AppOptions = {}) {
         if (cancelled) cancelJob(cancelled);
         adopt();
         const reels = await cards();
-        const ai = assistantView();
         const { welcomed, asked } = readSettings(root);
         // New here: not through the first steps, and nothing from an earlier version (an answer, or reels).
         const first = !welcomed && !asked && !reels.length;
         // ?start is the start screen itself, as the welcome card shows it dimmed behind.
         const params = new URL(req.url).searchParams;
         const welcome = !params.has("start") && (first || params.has("welcome"));
+        // The start screen asks whether the AI still works; the welcome and the dimmed copy behind it don't need to.
+        const ai = welcome || params.has("start") ? assistantView() : await aiHealth();
         const downloads = opts.downloads?.view();
         // Opened again after a quit: where it was (E). Reaching C3 means the download is done.
         const resume = !params.has("welcome") && (readSettings(root).step === "ai" || downloads?.state === "done") ? "ai" : undefined;
@@ -659,7 +783,14 @@ export function createApp(opts: AppOptions = {}) {
         }
         return json({ ok: true });
       }
+      // Reconnect: ask again whether the chosen AI works; the page opens the AI step when it doesn't.
+      if (pathname === "/api/ai/reconnect") return json({ ok: !(await aiHealth()).broken });
       if (pathname === "/api/assistant") {
+        // Disconnect: ReelsEasy forgets the choice. It never signs anyone out of Claude or Codex.
+        if (body.choice === "disconnect") {
+          writeSettings(root, { ...readSettings(root), asked: true, assistant: "none" });
+          return json({ ok: true });
+        }
         if (body.choice === "reset") {
           writeSettings(root, { welcomed: true });
           return json({ ok: true });

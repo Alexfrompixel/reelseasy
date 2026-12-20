@@ -361,7 +361,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         let panel = NSOpenPanel()
         panel.message = "Pick a clip to start a new reel"
         panel.prompt = "Start Reel"
-        panel.allowedContentTypes = [.movie]
+        panel.allowedContentTypes = [UTType.quickTimeMovie, UTType.mpeg4Movie, UTType("com.apple.m4v-video")].compactMap { $0 }
         panel.beginSheetModal(for: window) { answer in
             if answer == .OK, let url = panel.url { self.openFile(url.path) }
         }

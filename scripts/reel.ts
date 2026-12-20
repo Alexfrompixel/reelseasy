@@ -32,7 +32,7 @@
  *         with a problem: format, sound, wide, icloud, icloud-offline, nospeech or fail.
  *         --pretend-no-ai acts as if neither Claude nor Codex were on this Mac,
  *         to try what someone new sees. --pretend-signed-out acts as if Claude Code
- *         were signed out: "Sign in to Claude" opens nothing, and a few seconds
+ *         were signed out and the Claude app were not here: "Sign in to Claude" opens nothing, and a few seconds
  *         later counts as signed in. With no-login the sign-in cannot be opened;
  *         with slow Claude Code never answers
  * sounds  makes the sounds this repository may not hand out itself, from the
@@ -194,7 +194,8 @@ ${r.size.width}x${r.size.height}, ${r.codec}${r.audio ? " + " + r.audio : ", NO 
       log: (line) => console.log(line),
       downloads: options["pretend-download"] ? pretendDownloads(fail ? { fail } : { file: join(ROOT, ".reelseasy", "pretend-download.json") }) : undefined,
       ...(options["pretend-no-ai"] ? { findClaudeApp: () => undefined, findTool: () => undefined } : {}),
-      ...(options["pretend-signed-out"] ? { claudeAccount: () => pretendAccount({ fail: signIn }) } : {}),
+      // Signed out of Claude Code, and no Claude app to fall back on: the start screen then offers Reconnect Claude.
+      ...(options["pretend-signed-out"] ? { claudeAccount: () => pretendAccount({ fail: signIn }), findClaudeApp: () => undefined } : {}),
       ...(clip ? pretendClip(clip) : {}),
     });
     console.log(`ReelsEasy is running at ${server.url} (this Mac only). Ctrl-C stops it.`);

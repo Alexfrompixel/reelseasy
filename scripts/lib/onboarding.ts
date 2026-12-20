@@ -437,8 +437,11 @@ export function onboardingHtml(view: { tools: Record<AssistantId, boolean>; last
   const names = ${JSON.stringify(Object.fromEntries(Object.entries(ASSISTANTS).map(([id, a]) => [id, a.name])))};
   let at = "welcome";
 
+  // Connect AI and Change AI on the start screen open this step alone, and it goes back there when done.
+  const connectOnly = new URLSearchParams(location.search).has("connect");
+  const chosenBefore = ${JSON.stringify(last ?? "")};
   function go(id, focus) {
-    if (id === "ai" && at !== "ai") post("/api/welcome/step", { step: "ai" }).catch(() => {});
+    if (id === "ai" && at !== "ai" && !connectOnly) post("/api/welcome/step", { step: "ai" }).catch(() => {});
     at = id;
     all("section").forEach((s) => (s.hidden = s.dataset.step !== id));
     $(".card").setAttribute("aria-labelledby", "h-" + id);
@@ -576,6 +579,7 @@ export function onboardingHtml(view: { tools: Record<AssistantId, boolean>; last
     line("");
   }
   function finish(said) {
+    if (connectOnly) return void (location.href = "/");
     const ok = $("[data-connected]");
     ok.hidden = !said;
     $("span", ok).textContent = said || "";
@@ -778,6 +782,8 @@ export function onboardingHtml(view: { tools: Record<AssistantId, boolean>; last
     if (d.get) getTool(d.get);
     if ("connect" in d || d.act === "connect") connect();
     if ("recheck" in d) recheck();
+    // Not now from Change AI keeps the AI that is connected; ReelsEasy forgets one only on Disconnect.
+    if (("none" in d || d.act === "none") && connectOnly && chosenBefore && chosenBefore !== "none") return void (location.href = "/");
     if ("none" in d || d.act === "none") { await post("/api/assistant", { choice: "none" }).catch(() => {}); finish(""); }
     if ("skip" in d) leave();
     if ("pick" in d || d.act === "pick") { if (at !== "done") go("done", true); unsay(zone); pickVideo(); }
