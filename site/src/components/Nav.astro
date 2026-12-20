@@ -1,19 +1,24 @@
 ---
 import { getImage } from "astro:assets";
 import iconFile from "../assets/icon.png";
+import { cta } from "../cta";
+
+interface Props {
+  /** "/" on pages other than the front page, so the links lead back to its sections. */
+  home?: string;
+}
+const { home = "" } = Astro.props;
 
 // Shown at up to 112 px: 224 px keeps it sharp on a Retina screen.
 const icon = await getImage({ src: iconFile, width: 224, height: 224, format: "webp" });
 ---
 
 <nav class="nav" aria-label="Main">
-  <a class="brand" href="#top"><img src={icon.src} alt="" width="26" height="26">ReelsEasy</a>
+  <a class="brand" href={home || "#top"}><img src={icon.src} alt="" width="26" height="26">ReelsEasy</a>
   <div class="links">
-    <a href="#how">How it works</a>
-    <a href="#features">Features</a>
-    <a href="#ai">Claude Code and Codex</a>
-    <a href="#why">Why</a>
-    <a href="https://github.com/Alexfrompixel/reelseasy">GitHub</a>
+    <a href={`${home}#how`} data-spy="how">How it works</a>
+    <a href={`${home}#features`} data-spy="features">Features</a>
+    <a href={`${home}#faq`} data-spy="faq">FAQ</a>
   </div>
-  <a class="btn small" href="#" data-download>Coming soon</a>
+  <a class="btn ghost go" href={`${home}${cta.href}`} data-notify>{cta.header}</a>
 </nav>

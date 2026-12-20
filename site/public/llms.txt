@@ -2,7 +2,8 @@
 
 > ReelsEasy is a free, open-source Mac app that turns a vertical phone clip into a finished 1080x1920 reel. It cuts the pauses and adds word-by-word captions, zooms, emojis, sound effects, transitions and picture effects, all on the user's own Mac, with no account and no upload. It is an early developer preview: there is no download yet, and it is built from the source on GitHub.
 
-- Status: early developer preview, November 2026. There is no installer or signed download yet. Developers build it from source. So far it has been run on one Apple Silicon Mac.
+- Status: early developer preview, December 2026. There is no installer or signed download yet. Developers build it from source. So far it has been run on one Apple Silicon Mac.
+- Waiting list: people can leave their email on https://reelseasy.com/#waitlist to get one email when the Mac app can be downloaded. The address is confirmed by email first. Privacy policy: https://reelseasy.com/privacy
 - Requirements: an Apple Silicon Mac with macOS 13 or later, Homebrew, the Xcode command line tools, bun and ffmpeg. A speech model of about 640 MB is downloaded once during setup.
 - Price: free. No subscription, no paid tier, no watermark.
 - Licence: Apache License 2.0 for the code. The name ReelsEasy and its logo are not covered by that licence (see NOTICE).

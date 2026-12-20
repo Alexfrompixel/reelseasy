@@ -1,13 +1,18 @@
+---
+import { Image } from "astro:assets";
+import founder from "../assets/founder-alex.webp";
+---
+
 <section id="why">
-  <div class="wrap center">
-    <h2 class="rise">Why I made it free.</h2>
-    <p class="lead rise">Cutting clips is a chore, and a chore should not cost a subscription.</p>
-      <p class="byline rise">I'm <a href="https://alexkukharenko.com" rel="me author">Alex Kukharenko</a>. I design and build software. Find me on <a href="https://www.linkedin.com/in/alexkukharenko" rel="me">LinkedIn</a> or at <a href="https://alexkukharenko.com" rel="me">alexkukharenko.com</a>.</p>
-    <div class="reasons">
-      <div class="reason rise"><b>Free and open source</b><p>The code is on GitHub under Apache 2.0. Read it, change it, build your own.</p></div>
-      <div class="reason rise"><b>Your videos stay on your Mac</b><p>No account. No upload. Your clips are transcribed and cut on your own computer.</p></div>
-      <div class="reason rise"><b>No subscription, no watermark</b><p>There's nothing to pay for, and nothing gets stamped on your video.</p></div>
-      <div class="reason rise"><b>You post it yourself</b><p>You get a file that's ready for Reels and TikTok. The app never touches your accounts.</p></div>
+  <div class="wrap">
+    <div class="note rise">
+      <Image class="founder" src={founder} alt="Alex Kukharenko, founder of ReelsEasy, smiling in a green T-shirt" loading="lazy" widths={[327, 654, 782]} sizes="327px" />
+      <div>
+        <h2>I hate cutting clips too</h2>
+        <p class="why-text">It's a chore, and a chore shouldn't cost a subscription. So I made ReelsEasy free, and anyone can read the code, change it or build on it.</p>
+        <p class="who"><a href="https://alexkukharenko.com" rel="me author">Alex Kukharenko</a></p>
+        <p class="role">Founder of ReelsEasy, Berlin · <a href="https://www.linkedin.com/in/alexkukharenko" rel="me">LinkedIn</a></p>
+      </div>
     </div>
   </div>
 </section>
