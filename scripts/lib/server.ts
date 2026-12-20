@@ -453,6 +453,14 @@ type MakeJob = {
   problem?: "nospeech" | "failed";
 };
 type Job = { view: MakeJob; stop: AbortController; name: string; doneAt?: number };
+/**
+ * The editor runs on its own port, so its AI button asks across origins. Only the editors this server
+ * started may: `origins` are theirs. Anything else gets no answer it can read, and its requests are refused.
+ */
+export function allowedOrigin(origin: string | null, origins: string[]): string | undefined {
+  return origin && origins.includes(origin) ? origin : undefined;
+}
+
 /** The editor's address for a reel, with its name for the cover while it loads ("Opening <name>"). */
 export const editorUrl = (base: string, slug: string, name: string) => `${base}/?name=${encodeURIComponent(name)}#project/${slug}`;
 
@@ -531,7 +539,9 @@ export function createApp(opts: AppOptions = {}) {
    * - Codex: broken only when it is no longer on this Mac; its sign-in can't be asked.
    * A check that doesn't answer in 3 s counts as working: the start screen never waits on it.
    */
-  async function aiHealth(): Promise<AssistantView> {
+  // Claude Code's sign-in, asked at most every 30 s: the editor asks for the AI's state every 2 s.
+  let signIn: { cli: string; at: number; signedIn: boolean | null } | undefined;
+  async function aiHealth(fresh = false): Promise<AssistantView> {
     const view = assistantView();
     const id = view.asked && isAssistant(view.assistant) ? view.assistant : undefined;
     if (id === "codex") return { ...view, broken: !tool(ASSISTANTS.codex.command) };
@@ -539,9 +549,12 @@ export function createApp(opts: AppOptions = {}) {
     if (claudeApp()) return { ...view, broken: false };
     const cli = tool(ASSISTANTS.claude.command);
     if (!cli) return { ...view, broken: true };
-    const timeout = new Promise<{ signedIn: null }>((resolve) => setTimeout(() => resolve({ signedIn: null }), 3000));
-    const { signedIn } = await Promise.race([accountOf(cli).status().catch(() => ({ signedIn: null })), timeout]);
-    return { ...view, broken: signedIn === false };
+    if (fresh || !signIn || signIn.cli !== cli || Date.now() - signIn.at > 30_000) {
+      const timeout = new Promise<{ signedIn: null }>((resolve) => setTimeout(() => resolve({ signedIn: null }), 3000));
+      const { signedIn } = await Promise.race([accountOf(cli).status().catch(() => ({ signedIn: null })), timeout]);
+      signIn = { cli, at: Date.now(), signedIn };
+    }
+    return { ...view, broken: signIn.signedIn === false };
   }
   const editors = new Map<string, Editor>();
   /** Notes for reels just uploaded, shown once when their editor opens. Kept ten minutes. */
@@ -644,8 +657,54 @@ export function createApp(opts: AppOptions = {}) {
     return editorUrl(base, slug, name);
   }
 
+  const editorOrigins = () => [...editors.values()].filter((e) => e.proc.exitCode === null).map((e) => new URL(e.url).origin);
+  const reelName = (slug: string) => {
+    try {
+      return nameOf(projectOf(root, slug, projects).path);
+    } catch {
+      return slug;
+    }
+  };
+
+  /** The AI, as the editor's button sees it: its state, Ask on a reel, and Reconnect. */
+  async function aiRoute(req: Request, pathname: string): Promise<Response> {
+    const chosen = () => {
+      const { asked, assistant } = readSettings(root);
+      return asked && isAssistant(assistant) ? assistant : undefined;
+    };
+    if (req.method === "GET" && pathname === "/api/ai") {
+      const view = await aiHealth();
+      const id = chosen();
+      return json({ assistant: id ?? null, name: id ? NAME[id] : null, broken: Boolean(id && view.broken) });
+    }
+    if (req.method !== "POST") return fail("Not found", 404);
+    const origin = req.headers.get("Origin");
+    const own = origin === null || origin === new URL(req.url).origin || allowedOrigin(origin, editorOrigins());
+    if (!own || req.headers.get("X-Reel-Editor") !== "1") return fail("Not allowed", 403);
+    // Reconnect: ask again whether the chosen AI works; the page opens the AI step when it doesn't.
+    if (pathname === "/api/ai/reconnect") return json({ ok: !(await aiHealth(true)).broken });
+    const body = (await req.json().catch(() => ({}))) as { slug?: unknown };
+    if (!isSlug(body.slug) || !existsSync(join(root, "reels", body.slug, "edit.json"))) return fail("That is not a reel");
+    const id = chosen();
+    if (!id) return fail("No AI is connected");
+    // The message names the reel as the user knows it: its project file's name. CLAUDE.md says how to find its folder.
+    const text = `In my reel ${reelName(body.slug)},`;
+    const where = id === "claude" && claudeApp() ? "app" : tool(ASSISTANTS[id].command) ? "terminal" : "web";
+    launch(where === "app" ? claudeAppLink(root, reelName(body.slug)) : where === "terminal" ? prepareLauncher(root, id) : ASSISTANTS[id].install);
+    return json({ where, name: ASSISTANTS[id].name, text });
+  }
+
   async function handle(req: Request): Promise<Response> {
     const { pathname } = new URL(req.url);
+    if (pathname === "/api/ai" || pathname === "/api/ai/ask" || pathname === "/api/ai/reconnect") {
+      const editor = allowedOrigin(req.headers.get("Origin"), editorOrigins());
+      const cors: Record<string, string> = editor ? { "Access-Control-Allow-Origin": editor, Vary: "Origin" } : { Vary: "Origin" };
+      if (req.method === "OPTIONS")
+        return new Response(null, { status: 204, headers: editor ? { ...cors, "Access-Control-Allow-Methods": "GET, POST", "Access-Control-Allow-Headers": "Content-Type, X-Reel-Editor" } : cors });
+      const res = await aiRoute(req, pathname).catch((error: Error) => fail(error.message, 500));
+      for (const [key, value] of Object.entries(cors)) res.headers.set(key, value);
+      return res;
+    }
     try {
       if (req.method === "GET" && pathname === "/") {
         // The cover over the editor cancels a reel on its last moment by coming back here.
@@ -665,7 +724,11 @@ export function createApp(opts: AppOptions = {}) {
         // Opened again after a quit: where it was (E). Reaching C3 means the download is done.
         const resume = !params.has("welcome") && (readSettings(root).step === "ai" || downloads?.state === "done") ? "ai" : undefined;
         if (params.has("missing-model")) return new Response(missingModelHtml(), { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
-        return new Response(welcome ? onboardingHtml({ tools: ai.tools, last: ai.assistant, downloads, cancel: Boolean(opts.downloads?.cancel), resume }) : launcherHtml(reels, ai, downloads, changes(reels)), {
+        // Connect AI from a reel's editor goes back to that editor, if it is still running; else to the start screen.
+        const from = params.get("reel");
+        const running = from ? editors.get(from) : undefined;
+        const back = from && running && running.proc.exitCode === null ? editorUrl(running.url.split("/#")[0]!, from, reelName(from)) : "/";
+        return new Response(welcome ? onboardingHtml({ tools: ai.tools, last: ai.assistant, downloads, cancel: Boolean(opts.downloads?.cancel), resume, back }) : launcherHtml(reels, ai, downloads, changes(reels)), {
           headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
         });
       }
@@ -784,8 +847,6 @@ export function createApp(opts: AppOptions = {}) {
         }
         return json({ ok: true });
       }
-      // Reconnect: ask again whether the chosen AI works; the page opens the AI step when it doesn't.
-      if (pathname === "/api/ai/reconnect") return json({ ok: !(await aiHealth()).broken });
       if (pathname === "/api/assistant") {
         // Disconnect: ReelsEasy forgets the choice. It never signs anyone out of Claude or Codex.
         if (body.choice === "disconnect") {

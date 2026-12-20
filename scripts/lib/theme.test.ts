@@ -90,10 +90,15 @@ describe("the skin over the timeline editor", () => {
     expect(js).toContain(BRAND);
   });
 
-  test("the script is one self-running function with no outside requests", () => {
-    const js = studioSkinJs();
+  test("the script is one self-running function that talks only to the app's own server", () => {
+    const js = studioSkinJs("http://127.0.0.1:4310");
     expect(js.trim().startsWith("(() => {")).toBe(true);
-    expect(js).not.toMatch(/fetch\(|XMLHttpRequest|https:\/\//);
+    expect(js).not.toMatch(/XMLHttpRequest|https:\/\//);
+    expect(js.match(/fetch\(/g)).toHaveLength(2);
+    expect(js.match(/fetch\(HOME \+ /g)).toHaveLength(2);
+    // Without the app's address (a plain browser) it asks nothing.
+    expect(studioSkinJs()).toContain('const HOME = ""');
+    expect(studioSkinJs()).toContain("if (HOME) { askAi();");
   });
 });
 
@@ -149,4 +154,42 @@ describe("the editor's own loading screen", () => {
     expect(css).toContain('[role="status"]:has(> .animate-pulse.rounded-full)');
     expect(css).toContain('[role="status"]:has(> .animate-spin.rounded-full)');
   });
+});
+
+describe("the AI button in the editor's top bar", () => {
+  const js = studioSkinJs("http://127.0.0.1:4310");
+
+  test("sits left of Capture and Inspector, 10 px apart, and asks the app which AI is connected", () => {
+    expect(js).toContain('=== "Capture"');
+    expect(js).toContain("margin-right:10px");
+    expect(js).toContain('const HOME = "http://127.0.0.1:4310"');
+    expect(js).toContain('fetch(HOME + "/api/ai")');
+  });
+
+  test("says Ask Claude, Connect AI or Reconnect Claude", () => {
+    expect(js).toContain('"Ask " + ai.name');
+    expect(js).toContain('"Connect AI"');
+    expect(js).toContain('"Reconnect " + ai.name');
+  });
+
+  test("is grey, never blue: 28 px high, 7 px corners, its own colours, 12.5 px semibold", () => {
+    for (const part of ["height:28px", "border-radius:7px", "background:#1a2130", "border:1px solid #414859", "color:#e8ecf4", "font:600 12.5px"]) expect(js).toContain(part);
+    expect(js).not.toContain(`background:${TOKENS.accent};height:28px`);
+  });
+
+  test("Connect AI and a failed Reconnect open the AI step and come back to this reel", () => {
+    expect(js).toContain('HOME + "/?welcome&connect&reel=" + encodeURIComponent(slug) + "#ai"');
+  });
+
+  test("with Terminal instead of the Claude app, it says what to type", () => {
+    expect(js).toContain('" is open in Terminal. Tell it: " + r.text + " …"');
+  });
+
+  test("hides Studio's own \"Ask agent about this element\"", () => {
+    expect(js).toContain("Ask agent about this element");
+  });
+});
+
+test("the editor's AI button shows a focus ring for the keyboard", () => {
+  expect(studioSkinCss()).toContain(`[data-reelseasy-ai]:focus-visible { outline: 2px solid ${TOKENS.accent} !important;`);
 });

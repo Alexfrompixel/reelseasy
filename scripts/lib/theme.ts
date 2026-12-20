@@ -90,6 +90,8 @@ export function studioSkinCss(): string {
   return `html[data-theme], html { color-scheme: dark !important; ${vars} }
 html, body { background: ${TOKENS.bg} !important; }
 [data-reelseasy-hidden] { display: none !important; }
+/* Our AI button in the top bar: a visible focus ring for the keyboard, like the rest of the app. */
+[data-reelseasy-ai]:focus-visible { outline: 2px solid ${TOKENS.accent} !important; outline-offset: 2px; }
 /* Studio's own loading screens ("Connecting to project…" with a blue dot, "Waiting for preview server…"): our cover (/wait.js) says it instead. */
 [role="status"]:has(> .animate-pulse.rounded-full), [role="status"]:has(> .animate-spin.rounded-full) { visibility: hidden !important; }
 ${HELPER_ROWS} { visibility: hidden !important; }
@@ -110,6 +112,12 @@ const HIDDEN_BUTTONS = ["Install the desktop app", "Share", "Export"];
 
 /** HeyGen's "describe a change to the agent" card: its agent, not ours. */
 const HIDDEN_TEXT = "Describe a change to the agent";
+/** Studio's own "Ask agent about this element" in the Design panel: asking goes through our AI button only. */
+const HIDDEN_ROWS = [HIDDEN_TEXT, "Ask agent about this element"];
+
+/** The AI button in the editor's top bar (see the brief): grey, never blue. */
+const AI_BUTTON_CSS =
+  "display:inline-flex;align-items:center;flex:none;margin-right:10px;height:28px;padding:0 12px;border-radius:7px;background:#1a2130;border:1px solid #414859;color:#e8ecf4;font:600 12.5px -apple-system,BlinkMacSystemFont,sans-serif;cursor:pointer;white-space:nowrap";
 
 /**
  * Runs inside the Studio page: hides those controls, puts our mark where
@@ -126,6 +134,10 @@ export function studioSkinJs(home = "", notes: Record<string, string> = {}): str
     const key = reel && "reelseasy-cut-shown:" + reel[1];
     if (window.top !== window || !text || localStorage.getItem(key) || !document.body) return;
     localStorage.setItem(key, "1");
+    toast(text);
+  }
+  /** A note at the top of the editor, gone after ten seconds or on OK. */
+  function toast(text) {
     const box = document.createElement("div");
     box.setAttribute("role", "status");
     box.style.cssText = "position:fixed;left:50%;top:64px;z-index:2147483000;display:flex;align-items:center;gap:12px;max-width:min(560px,calc(100vw - 32px));padding:10px 10px 10px 16px;border-radius:12px;font:500 14px/1.4 -apple-system,BlinkMacSystemFont,sans-serif;color:${TOKENS.ink};background:${TOKENS.raised};border:1px solid ${TOKENS.lineStrong};box-shadow:0 12px 32px rgba(0,0,0,.45);transform:translate(-50%,-8px);opacity:0;transition:opacity .2s ease,transform .2s ease";
@@ -143,7 +155,66 @@ export function studioSkinJs(home = "", notes: Record<string, string> = {}): str
     setTimeout(hide, 10000);
   }
   if (Object.keys(notes).length) setTimeout(cutNote, 1500);
+
+  // The AI, left of Capture and Inspector: Ask Claude, Connect AI or Reconnect Claude, whatever is selected.
+  // It asks the app every two seconds, so connecting or disconnecting elsewhere shows here at once.
+  const HOME = ${JSON.stringify(home)};
+  let ai = null, aiButton = null;
+  const reelSlug = () => { const m = /project\\/([^/?]+)/.exec(location.hash); return m ? decodeURIComponent(m[1]) : ""; };
+  const aiLabel = () => !ai.assistant ? "Connect AI" : ai.broken ? "Reconnect " + ai.name : "Ask " + ai.name;
+  const send = (path, body) => fetch(HOME + path, { method: "POST", headers: { "Content-Type": "application/json", "X-Reel-Editor": "1" }, body: JSON.stringify(body || {}) }).then((r) => r.json());
+  function connectHere() {
+    const slug = reelSlug();
+    window.top.location.href = HOME + "/?welcome&connect&reel=" + encodeURIComponent(slug) + "#ai";
+  }
+  async function aiClick() {
+    if (!ai) return;
+    if (!ai.assistant) return connectHere();
+    aiButton.disabled = true;
+    try {
+      if (ai.broken) {
+        const again = await send("/api/ai/reconnect");
+        if (!again.ok) return connectHere();
+        return await askAi();
+      }
+      const r = await send("/api/ai/ask", { slug: reelSlug() });
+      if (r.where === "terminal") toast(r.name + " is open in Terminal. Tell it: " + r.text + " …");
+      if (r.where === "web") toast(r.name + " is not on this Mac yet. The page to get it is opening in your browser.");
+    } catch {} finally {
+      aiButton.disabled = false;
+    }
+  }
+  function placeAi() {
+    if (window.top !== window || !HOME || !ai) return;
+    // Capture is a link and Inspector a button, in one outlined group: the button goes before that group.
+    const capture = [...document.querySelectorAll("button, a")].find((b) => b.textContent.trim() === "Capture");
+    if (!capture) return;
+    let group = capture;
+    while (group.parentElement && group.parentElement !== document.body && ![...group.querySelectorAll("button")].some((b) => b.textContent.trim() === "Inspector")) group = group.parentElement;
+    if (group.parentElement === document.body) group = capture;
+    if (!aiButton) {
+      aiButton = document.createElement("button");
+      aiButton.type = "button";
+      aiButton.setAttribute("data-reelseasy-ai", "");
+      aiButton.style.cssText = ${JSON.stringify(AI_BUTTON_CSS)};
+      aiButton.addEventListener("click", aiClick);
+    }
+    if (aiButton.nextElementSibling !== group) {
+      group.before(aiButton);
+      // The bar already spaces its items: together they make the 10 px gap.
+      const gap = parseFloat(getComputedStyle(group.parentElement).columnGap) || 0;
+      aiButton.style.marginRight = 10 - gap + "px";
+    }
+    if (aiButton.textContent !== aiLabel()) aiButton.textContent = aiLabel();
+  }
+  async function askAi() {
+    if (window.top !== window || !HOME || document.hidden) return;
+    const now = await fetch(HOME + "/api/ai").then((r) => r.json(), () => null);
+    if (now) { ai = now; placeAi(); }
+  }
+  if (HOME) { askAi(); setInterval(askAi, 2000); }
   const labels = new Set(${JSON.stringify(HIDDEN_BUTTONS)});
+  const rows = ${JSON.stringify(HIDDEN_ROWS)};
   const gone = "data-reelseasy-hidden";
   const tidy = () => {
     for (const el of document.querySelectorAll("button, a")) {
@@ -152,13 +223,15 @@ export function studioSkinJs(home = "", notes: Record<string, string> = {}): str
     }
     for (const el of document.querySelectorAll("button, [role=button]")) {
       const label = el.getAttribute("aria-label") || el.title || "";
-      const theirs = /^Switch to (dark|light) theme$/.test(label) || (el.textContent || "").trim().startsWith(${JSON.stringify(HIDDEN_TEXT)});
+      const theirs = /^Switch to (dark|light) theme$/.test(label) || rows.some((row) => (el.textContent || "").trim().startsWith(row));
       if (theirs && !el.hasAttribute(gone)) el.setAttribute(gone, "");
     }
     // The agent card is not a button: find it by its words and hide the row that holds them.
-    const found = document.evaluate('//*[text()[normalize-space()=' + JSON.stringify(${JSON.stringify(HIDDEN_TEXT)}) + ']]', document.body, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
-    const card = found && (found.closest("button, [role=button], a, li") || found.parentElement);
-    if (card && !card.hasAttribute(gone)) card.setAttribute(gone, "");
+    for (const row of rows) {
+      const found = document.evaluate('//*[text()[normalize-space()=' + JSON.stringify(row) + ']]', document.body, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
+      const card = found && (found.closest("button, [role=button], a, li") || found.parentElement);
+      if (card && !card.hasAttribute(gone)) card.setAttribute(gone, "");
+    }
     const logo = document.querySelector('svg[aria-label="Hyperframes"]');
     if (logo && !logo.hasAttribute(gone)) {
       logo.setAttribute(gone, "");
@@ -174,6 +247,7 @@ export function studioSkinJs(home = "", notes: Record<string, string> = {}): str
       logo.before(ours);
     }
     closePanels();
+    placeAi();
   };
   // Studio keeps its layout for each reel. Its own Window menu closes the tabs, once for each reel:
   // a tab the user opens again from that menu stays open.

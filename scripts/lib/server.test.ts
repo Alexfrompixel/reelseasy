@@ -7,7 +7,7 @@ import { pretendClip } from "./clip";
 import { pretendDownloads } from "./downloads";
 import { NoSpeechError } from "./pipeline";
 import { listProjects, projectOf } from "./document";
-import { createApp, editorUrl, firstCutNote, isSlug, launcherHtml } from "./server";
+import { allowedOrigin, createApp, editorUrl, firstCutNote, isSlug, launcherHtml } from "./server";
 
 describe("isSlug", () => {
   test("accepts reel folder names and nothing that could leave the reels folder", () => {
@@ -899,4 +899,74 @@ test("the start screen's drop only takes names that end in .mov, .mp4 or .m4v", 
   expect(isVideo("Talk.MOV")).toBe(true);
   expect(isVideo("clip.m4v")).toBe(true);
   expect(isVideo("notes-mov")).toBe(false);
+});
+
+describe("the AI from the editor", () => {
+  let root: string;
+  const launched: string[] = [];
+  const call = (app: ReturnType<typeof createApp>, path: string, body?: unknown, headers: Record<string, string> = {}) =>
+    app.handle(new Request(`http://127.0.0.1:4310${path}`, body === undefined ? { headers } : { method: "POST", body: JSON.stringify(body), headers: { "X-Reel-Editor": "1", ...headers } }));
+  const start = (extra: NonNullable<Parameters<typeof createApp>[0]> = {}) =>
+    createApp({ root, projects: join(root, "Movies"), launch: (p) => launched.push(p), findTool: (c) => (c === "claude" ? "/bin/claude" : undefined), findClaudeApp: () => "/Applications/Claude.app", ...extra });
+  beforeEach(() => {
+    launched.length = 0;
+    root = mkdtempSync(join(tmpdir(), "reel-editor-ai-"));
+    writeFileSync(join(root, ".reelseasy.json"), JSON.stringify({ welcomed: true, asked: true, assistant: "claude" }));
+    mkdirSync(join(root, "reels", "demo"), { recursive: true });
+    writeFileSync(join(root, "reels", "demo", "edit.json"), "{}");
+  });
+  afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+  test("/api/ai says which AI is connected, and nothing once it is disconnected", async () => {
+    const app = start();
+    expect(await (await call(app, "/api/ai")).json()).toEqual({ assistant: "claude", name: "Claude", broken: false });
+    await call(app, "/api/assistant", { choice: "disconnect" });
+    expect(await (await call(app, "/api/ai")).json()).toEqual({ assistant: null, name: null, broken: false });
+    app.close();
+  });
+
+  test("Ask opens Claude on this reel, by its current name, with the message not sent", async () => {
+    const app = start();
+    await call(app, "/");
+    const r = (await (await call(app, "/api/ai/ask", { slug: "demo" })).json()) as { where: string; text: string };
+    expect(r).toMatchObject({ where: "app", text: "In my reel demo," });
+    expect(new URL(launched[0]!).searchParams.get("q")).toBe("In my reel demo, ");
+    app.close();
+  });
+
+  test("without the Claude app, or with Codex, Terminal opens and the editor is told what to type", async () => {
+    const app = start({ findClaudeApp: () => undefined });
+    const r = (await (await call(app, "/api/ai/ask", { slug: "demo" })).json()) as { where: string; name: string; text: string };
+    expect(r).toMatchObject({ where: "terminal", name: "Claude Code", text: "In my reel demo," });
+    expect(launched[0]!.endsWith(".command")).toBe(true);
+    app.close();
+  });
+
+  test("with no AI connected, Ask is refused", async () => {
+    writeFileSync(join(root, ".reelseasy.json"), JSON.stringify({ welcomed: true, asked: true, assistant: "none" }));
+    const app = start();
+    expect((await call(app, "/api/ai/ask", { slug: "demo" })).status).toBe(400);
+    expect(launched).toHaveLength(0);
+    app.close();
+  });
+
+  test("another website can't use it: only the app's own pages and its running editors", async () => {
+    expect(allowedOrigin("http://localhost:4311", ["http://localhost:4311"])).toBe("http://localhost:4311");
+    expect(allowedOrigin("https://example.com", ["http://localhost:4311"])).toBeUndefined();
+    expect(allowedOrigin(null, ["http://localhost:4311"])).toBeUndefined();
+    const app = start();
+    const pre = await app.handle(new Request("http://127.0.0.1:4310/api/ai/ask", { method: "OPTIONS", headers: { Origin: "https://example.com" } }));
+    expect(pre.headers.get("Access-Control-Allow-Origin")).toBeNull();
+    expect((await call(app, "/api/ai/ask", { slug: "demo" }, { Origin: "https://example.com" })).status).toBe(403);
+    expect((await call(app, "/api/ai", undefined, { Origin: "https://example.com" })).headers.get("Access-Control-Allow-Origin")).toBeNull();
+    expect(launched).toHaveLength(0);
+    app.close();
+  });
+
+  test("Connect AI from a reel goes back to it; with no editor running, back to the start screen", async () => {
+    const app = start();
+    const page = await (await call(app, "/?welcome&connect&reel=demo")).text();
+    expect(page).toContain('const back = "/"');
+    app.close();
+  });
 });

@@ -413,8 +413,9 @@ const cardHead = () => `<!doctype html>
 </head>
 `;
 
-export function onboardingHtml(view: { tools: Record<AssistantId, boolean>; last?: string; downloads?: DownloadView; cancel?: boolean; resume?: "ai" }): string {
-  const { tools, last, downloads, cancel = false, resume } = view;
+/** `back`: where Connect AI returns to when done; the start screen, or the editor it was opened from (checked by the server). */
+export function onboardingHtml(view: { tools: Record<AssistantId, boolean>; last?: string; downloads?: DownloadView; cancel?: boolean; resume?: "ai"; back?: string }): string {
+  const { tools, last, downloads, cancel = false, resume, back = "/" } = view;
   const steps = onboardingSteps(downloads);
   return `${cardHead()}<body>
 <iframe class="behind" src="/?start" title="" aria-hidden="true" inert tabindex="-1"></iframe>
@@ -440,6 +441,7 @@ export function onboardingHtml(view: { tools: Record<AssistantId, boolean>; last
   // Connect AI and Change AI on the start screen open this step alone, and it goes back there when done.
   const connectOnly = new URLSearchParams(location.search).has("connect");
   const chosenBefore = ${JSON.stringify(last ?? "")};
+  const back = ${JSON.stringify(back)};
   function go(id, focus) {
     if (id === "ai" && at !== "ai" && !connectOnly) post("/api/welcome/step", { step: "ai" }).catch(() => {});
     at = id;
@@ -579,7 +581,7 @@ export function onboardingHtml(view: { tools: Record<AssistantId, boolean>; last
     line("");
   }
   function finish(said) {
-    if (connectOnly) return void (location.href = "/");
+    if (connectOnly) return void (location.href = back);
     const ok = $("[data-connected]");
     ok.hidden = !said;
     $("span", ok).textContent = said || "";
@@ -783,7 +785,7 @@ export function onboardingHtml(view: { tools: Record<AssistantId, boolean>; last
     if ("connect" in d || d.act === "connect") connect();
     if ("recheck" in d) recheck();
     // Not now from Change AI keeps the AI that is connected; ReelsEasy forgets one only on Disconnect.
-    if (("none" in d || d.act === "none") && connectOnly && chosenBefore && chosenBefore !== "none") return void (location.href = "/");
+    if (("none" in d || d.act === "none") && connectOnly && chosenBefore && chosenBefore !== "none") return void (location.href = back);
     if ("none" in d || d.act === "none") { await post("/api/assistant", { choice: "none" }).catch(() => {}); finish(""); }
     if ("skip" in d) leave();
     if ("pick" in d || d.act === "pick") { if (at !== "done") go("done", true); unsay(zone); pickVideo(); }

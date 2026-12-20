@@ -223,7 +223,8 @@ describe("Connect AI from the start screen (?welcome&connect#ai)", () => {
 
   test("comes back to the start screen after connecting, instead of going on to All set", () => {
     expect(page).toContain('new URLSearchParams(location.search).has("connect")');
-    expect(page).toMatch(/if \(connectOnly\) return void \(location\.href = "\/"\)/);
+    expect(page).toContain("if (connectOnly) return void (location.href = back)");
+    expect(page).toContain('const back = "/"');
   });
 
   test("Not now goes back without forgetting an AI that was connected; with none chosen it is remembered as no AI", () => {
@@ -231,4 +232,10 @@ describe("Connect AI from the start screen (?welcome&connect#ai)", () => {
     expect(page).toContain("connectOnly && chosenBefore");
   });
 
+});
+
+test("Connect AI from the editor comes back to that reel's editor", () => {
+  const page = onboardingHtml({ tools: { claude: true, codex: false }, back: "http://localhost:4311/?name=demo#project/demo" });
+  expect(page).toContain('const back = "http://localhost:4311/?name=demo#project/demo"');
+  expect(page).toContain("if (connectOnly) return void (location.href = back)");
 });

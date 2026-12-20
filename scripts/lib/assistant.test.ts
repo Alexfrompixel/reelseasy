@@ -128,3 +128,8 @@ describe("pretend sign-in problems, to try B3 and B4", () => {
     expect(PRETEND_SIGN_IN).toEqual(["no-login", "slow"]);
   });
 });
+
+test("the reel's name goes into Claude's message as it is: spaces, an apostrophe, an umlaut, an emoji", () => {
+  const name = "Anna's Grüße 🎬 take 2";
+  expect(new URL(claudeAppLink("/r", name)).searchParams.get("q")).toBe(`In my reel ${name}, `);
+});
