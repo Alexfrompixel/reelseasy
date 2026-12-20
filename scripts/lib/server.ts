@@ -32,9 +32,9 @@ const length = (seconds: number) => {
 
 /**
  * What the page needs to know about editing by chat: has the user answered, with what, and which tools are on this Mac.
- * `label` is the menu's status ("Claude Code connected"); `broken` means the chosen AI stopped working (see `aiHealth`).
+ * `broken` means the chosen AI stopped working (see `aiHealth`).
  */
-export type AssistantView = { asked: boolean; assistant?: Settings["assistant"]; tools: Record<AssistantId, boolean>; label?: string; broken?: boolean };
+export type AssistantView = { asked: boolean; assistant?: Settings["assistant"]; tools: Record<AssistantId, boolean>; broken?: boolean };
 
 const ASK: Record<AssistantId, string> = { claude: "Ask Claude", codex: "Ask Codex" };
 
@@ -47,28 +47,26 @@ const dropMessages = () => ({
   V4: MESSAGES.V4,
   V7: MESSAGES.V7,
 });
-const CHECK_ICON = `<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
-const ARROW_ICON = `<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const CHECK_ICON = `<svg class="check" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const ARROW_ICON = `<svg class="arrow" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+
+const FILM_ICON = `<svg class="film" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 5v14M16 5v14M3 9h5M3 15h5M16 9h5M16 15h5" stroke="currentColor" stroke-width="1.6"/></svg>`;
 
 /**
- * The AI at the right of the header: Connect AI (none chosen), Reconnect (it
- * stopped working), else a split button, Ask and an arrow with a menu, or with
- * no reel to ask about yet, "Claude connected" and the same menu.
+ * The AI at the right of the header, never blue: "Connect AI" when none is chosen, "Reconnect Claude"
+ * when it stopped working, else one status button ("✓ Claude connected ⌄") with a menu: Change AI and
+ * Disconnect. Asking happens in the editor, where it is clear which reel is meant.
  */
-function aiHeader(ai: AssistantView | undefined, hasReels: boolean): string {
+function aiHeader(ai: AssistantView | undefined): string {
   const chosen = ai?.asked && isAssistant(ai.assistant) ? ai.assistant : undefined;
   if (!chosen) return `<div class="ai"><button class="quiet" data-connect-ai>Connect AI</button></div>`;
   const name = NAME[chosen];
   if (ai!.broken) return `<div class="ai"><button class="quiet" data-reconnect>Reconnect ${name}</button></div>`;
-  const menu = `<div class="menu glass" role="menu" aria-label="${name}" data-ai-menu hidden>
-      <div class="menu-status">${CHECK_ICON} ${esc(ai!.label ?? `${name} connected`)}</div>
-      <div class="menu-line" role="separator"></div>
+  return `<div class="ai"><button class="status" data-more aria-haspopup="menu" aria-expanded="false">${CHECK_ICON}${name} connected${ARROW_ICON}</button>
+    <div class="menu glass" role="menu" aria-label="${name}" data-ai-menu hidden>
       <button role="menuitem" data-change-ai>Change AI</button>
       <button role="menuitem" data-disconnect>Disconnect</button>
-    </div>`;
-  return hasReels
-    ? `<div class="ai split"><button data-assistant="${chosen}">${ASK[chosen]}</button><button class="more" data-more aria-label="More options for ${name}" aria-haspopup="menu" aria-expanded="false">${ARROW_ICON}</button>${menu}</div>`
-    : `<div class="ai"><button data-more aria-haspopup="menu" aria-expanded="false">${name} connected ${ARROW_ICON}</button>${menu}</div>`;
+    </div></div>`;
 }
 
 /** A recent project file as the start screen shows it. */
@@ -127,7 +125,8 @@ export function launcherHtml(reels: ProjectCard[], ai?: AssistantView, downloads
     )
     .join("\n");
   // Until the speech model is there, Download is the one blue button: nothing can be made yet.
-  const noReels = `<div class="empty">
+  const noReels = `<div class="empty drop">
+      ${FILM_ICON}
       <h2>Drop a video to start</h2>
       <p>${BRAND} cuts the pauses and writes the captions</p>
       ${fetching ? "" : '<button class="primary" data-file="new">Choose a video</button>'}
@@ -154,16 +153,13 @@ export function launcherHtml(reels: ProjectCard[], ai?: AssistantView, downloads
   .bar img { width: 32px; height: 32px; display: block; }
   .bar .name { font-size: 17px; font-weight: 700; letter-spacing: -0.01em; }
   .bar .ai { margin-left: auto; position: relative; display: flex; }
-  .bar .ai button svg { vertical-align: -1px; }
-  .split > button:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
-  .split > .more { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: 0; padding: 0 10px; }
+  .status { display: inline-flex; align-items: center; gap: 8px; }
+  .status .check { color: #8fe6b8; }
+  .status .arrow { color: var(--muted); }
   .menu { position: absolute; right: 0; top: calc(100% + 6px); min-width: 220px; padding: 6px; border-radius: 12px; display: grid; background: var(--panel); }
   .menu[hidden] { display: none; }
   .menu button { justify-content: flex-start; text-align: left; border-color: transparent; background: transparent; font-weight: 500; }
   .menu button:hover, .menu button:focus-visible { background: rgba(255, 255, 255, 0.08); }
-  .menu-status { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 14px; color: var(--muted); font-size: 13px; }
-  .menu-status svg { color: #8fe6b8; }
-  .menu-line { height: 1px; margin: 4px 6px; background: var(--line-strong); }
   .layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; align-items: start; padding: 28px 24px; max-width: 1480px; margin: 0 auto; }
   h1 { font-size: 24px; font-weight: 700; letter-spacing: -0.02em; margin: 0 0 16px; }
   h1 span, h2 span { color: var(--muted); font-weight: 500; margin-left: 6px; }
@@ -196,6 +192,11 @@ export function launcherHtml(reels: ProjectCard[], ai?: AssistantView, downloads
   .empty h2 { font-size: 22px; letter-spacing: -0.02em; color: var(--ink); margin: 0 0 8px; }
   .empty p { margin: 0 0 22px; max-width: 46ch; font-size: 15px; text-wrap: pretty; }
   .empty button { height: 40px; padding: 0 20px; font-size: 15px; }
+  /* No reels: the whole area is where a video can be dropped. */
+  .empty.drop { align-content: center; min-height: calc(100vh - 60px - 56px - 64px); padding: 24px; border: 1px solid var(--line); border-radius: 18px; }
+  .empty.drop h2 { font-size: 17px; margin: 14px 0 6px; }
+  .empty.drop p { font-size: 14px; margin-bottom: 20px; }
+  .empty .film { color: var(--muted); }
   .meter { height: 8px; border-radius: 4px; background: var(--raised); overflow: hidden; margin-bottom: 16px; max-width: 520px; }
   .meter i { display: block; height: 100%; background: var(--accent); transform: scaleX(var(--done, 0)); transform-origin: left; transition: transform 0.5s linear; }
   [data-fetch-line] { font-variant-numeric: tabular-nums; }
@@ -216,7 +217,7 @@ export function launcherHtml(reels: ProjectCard[], ai?: AssistantView, downloads
 <header class="bar">
   <img src="/brand/icon.png" alt="" onerror="this.remove()">
   <span class="name">${BRAND}</span>
-  ${aiHeader(ai, reels.length > 0)}
+  ${aiHeader(ai)}
 </header>
 <div class="layout">
   <main>
@@ -255,7 +256,7 @@ export function launcherHtml(reels: ProjectCard[], ai?: AssistantView, downloads
     const fresh = page.querySelector(".layout > main");
     if (working || !fresh) return;
     document.querySelector(".layout > main").replaceWith(fresh);
-    // The header follows: a first reel brings the split button. Not while its menu is open.
+    // The header follows (another window may have connected an AI). Not while its menu is open.
     if (!menuOpen()) document.querySelector("header.bar").replaceWith(page.querySelector("header.bar"));
     seen = now;
   }
@@ -533,14 +534,14 @@ export function createApp(opts: AppOptions = {}) {
   async function aiHealth(): Promise<AssistantView> {
     const view = assistantView();
     const id = view.asked && isAssistant(view.assistant) ? view.assistant : undefined;
-    if (id === "codex") return { ...view, label: "Codex connected", broken: !tool(ASSISTANTS.codex.command) };
+    if (id === "codex") return { ...view, broken: !tool(ASSISTANTS.codex.command) };
     if (id !== "claude") return view;
-    if (claudeApp()) return { ...view, label: "Claude connected", broken: false };
+    if (claudeApp()) return { ...view, broken: false };
     const cli = tool(ASSISTANTS.claude.command);
-    if (!cli) return { ...view, label: "Claude Code connected", broken: true };
+    if (!cli) return { ...view, broken: true };
     const timeout = new Promise<{ signedIn: null }>((resolve) => setTimeout(() => resolve({ signedIn: null }), 3000));
     const { signedIn } = await Promise.race([accountOf(cli).status().catch(() => ({ signedIn: null })), timeout]);
-    return { ...view, label: "Claude Code connected", broken: signedIn === false };
+    return { ...view, broken: signedIn === false };
   }
   const editors = new Map<string, Editor>();
   /** Notes for reels just uploaded, shown once when their editor opens. Kept ten minutes. */

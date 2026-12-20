@@ -201,7 +201,7 @@ describe("the app's requests", () => {
     expect(await Bun.file(launched[0]!).text()).toContain("exec claude");
     const page = await (await call("/")).text();
     expect(page).not.toContain("data-setup");
-    expect(page).toContain("Ask Claude");
+    expect(page).toContain("Claude connected");
     const codex = (await (await post("/api/assistant", { choice: "codex" })).json()) as { installed: boolean; install: string };
     expect(codex.installed).toBe(false);
     expect(codex.install).toMatch(/^https:/);
@@ -731,7 +731,7 @@ describe("the start screen: one blue button, everything else quiet", () => {
   const blue = (html: string) => (outside(html).match(/<button[^>]*class="primary"/g) ?? []).length;
   const header = (html: string) => html.slice(html.indexOf('<header class="bar">'), html.indexOf("</header>"));
 
-  test("gone from the start screen: Open…, Change, Set up AI editing and the small text", () => {
+  test("gone from the start screen: Open…, Change, Set up AI editing, Ask and the small text", () => {
     for (const page of [
       launcherHtml([reel], { asked: true, assistant: "claude", tools }),
       launcherHtml([reel], { asked: true, assistant: "none", tools }),
@@ -741,10 +741,11 @@ describe("the start screen: one blue button, everything else quiet", () => {
       expect(page).not.toContain(">Change<");
       expect(page).not.toContain("Set up AI editing");
       expect(page).not.toContain("No account, no upload");
+      expect(page).not.toContain("data-assistant=");
     }
   });
 
-  test("4: reels, no AI: Connect AI in quiet text, New reel the only blue button", () => {
+  test("S1: reels, no AI: Connect AI in quiet text, New reel the only blue button", () => {
     const page = launcherHtml([reel], { asked: true, assistant: "none", tools });
     expect(header(page)).toMatch(/<button class="quiet" data-connect-ai>Connect AI<\/button>/);
     expect(page).toMatch(/<h1>Recent reels[\s\S]*?<button class="primary" data-file="new">New reel<\/button>/);
@@ -752,41 +753,44 @@ describe("the start screen: one blue button, everything else quiet", () => {
     expect(header(launcherHtml([reel], { asked: false, tools }))).toContain("Connect AI");
   });
 
-  test("4a: reels, AI connected: a grey split button, Ask Claude and an arrow; Ask Codex for Codex", () => {
-    const page = launcherHtml([reel], { asked: true, assistant: "claude", tools, label: "Claude Code connected" });
+  test("S2: reels, AI connected: one grey status button, a green check, Claude connected and an arrow; no Ask", () => {
+    const page = launcherHtml([reel], { asked: true, assistant: "claude", tools });
     const top = header(page);
-    expect(top).toMatch(/<button data-assistant="claude">Ask Claude<\/button>/);
-    expect(top).toContain('aria-label="More options for Claude"');
-    expect(top).toContain('aria-haspopup="menu"');
-    expect(top).toContain('aria-expanded="false"');
+    expect(top).toMatch(/<button class="status" data-more aria-haspopup="menu" aria-expanded="false"><svg class="check"[^>]*>[\s\S]*?<\/svg>Claude connected<svg class="arrow"/);
+    expect(page).not.toContain("Ask Claude");
     expect(top).not.toContain("primary");
     expect(blue(page)).toBe(1);
-    const codex = header(launcherHtml([reel], { asked: true, assistant: "codex", tools, label: "Codex connected" }));
-    expect(codex).toContain(">Ask Codex</button>");
-    expect(codex).toContain('aria-label="More options for Codex"');
+    const codex = header(launcherHtml([reel], { asked: true, assistant: "codex", tools }));
+    expect(codex).toContain("Codex connected");
+    expect(codex).not.toContain("Ask Codex");
   });
 
-  test("4b: the arrow's menu: the status with a check, a divider, Change AI and Disconnect", () => {
-    const top = header(launcherHtml([reel], { asked: true, assistant: "claude", tools, label: "Claude Code connected" }));
+  test("S2's menu: Change AI and Disconnect, nothing else", () => {
+    const top = header(launcherHtml([reel], { asked: true, assistant: "claude", tools }));
     expect(top).toMatch(/role="menu"[^>]*hidden/);
-    expect(top).toMatch(/<svg[^>]*>[\s\S]*?<\/svg>\s*Claude Code connected/);
-    expect(top).not.toMatch(/<button[^>]*>[^<]*Claude Code connected/);
-    expect(top).toContain('role="separator"');
-    expect(top).toMatch(/<button role="menuitem" data-change-ai>Change AI<\/button>/);
-    expect(top).toMatch(/<button role="menuitem" data-disconnect>Disconnect<\/button>/);
+    const menu = top.slice(top.indexOf('role="menu"'));
+    expect(menu.match(/role="menuitem"/g)).toHaveLength(2);
+    expect(menu).toMatch(/<button role="menuitem" data-change-ai>Change AI<\/button>\s*<button role="menuitem" data-disconnect>Disconnect<\/button>/);
+    expect(menu).not.toContain("separator");
   });
 
-  test("4c: the AI stopped working: Reconnect Claude, in grey, instead of Ask", () => {
-    const page = launcherHtml([reel], { asked: true, assistant: "claude", tools, label: "Claude Code connected", broken: true });
+  test("the status button's look: the existing grey outlined button, a green check, a light grey arrow", () => {
+    const page = launcherHtml([reel], { asked: true, assistant: "claude", tools });
+    expect(page).toContain(".status .check { color: #8fe6b8; }");
+    expect(page).toContain(".status .arrow { color: var(--muted); }");
+  });
+
+  test("S3: the AI stopped working: Reconnect Claude, in grey", () => {
+    const page = launcherHtml([reel], { asked: true, assistant: "claude", tools, broken: true });
     expect(header(page)).toMatch(/<button class="quiet" data-reconnect>Reconnect Claude<\/button>/);
-    expect(header(page)).not.toContain("Ask Claude");
+    expect(header(page)).not.toContain("connected");
     expect(blue(page)).toBe(1);
     expect(header(launcherHtml([reel], { asked: true, assistant: "codex", tools, broken: true }))).toContain("Reconnect Codex");
   });
 
-  test("4d: no reels, no AI: Drop a video to start, Choose a video in blue, no Recent reels and no New reel", () => {
+  test("S4: no reels, no AI: an outlined drop area with a film icon, Drop a video to start, Choose a video in blue", () => {
     const page = launcherHtml([], { asked: true, assistant: "none", tools });
-    expect(page).toContain("Drop a video to start");
+    expect(page).toMatch(/<div class="empty drop">\s*<svg class="film"[\s\S]*?<h2>Drop a video to start<\/h2>/);
     expect(page).toContain("ReelsEasy cuts the pauses and writes the captions");
     expect(page).toMatch(/<button class="primary" data-file="new">Choose a video<\/button>/);
     expect(page).not.toContain("Recent reels");
@@ -795,11 +799,10 @@ describe("the start screen: one blue button, everything else quiet", () => {
     expect(blue(page)).toBe(1);
   });
 
-  test("4e: no reels, AI connected: Claude connected with the same menu, and no Ask", () => {
-    const page = launcherHtml([], { asked: true, assistant: "claude", tools, label: "Claude Code connected" });
+  test("S5: no reels, AI connected: the same status button and menu", () => {
+    const page = launcherHtml([], { asked: true, assistant: "claude", tools });
     const top = header(page);
-    expect(top).toMatch(/aria-haspopup="menu"[^>]*>Claude connected/);
-    expect(top).not.toContain("Ask Claude");
+    expect(top).toMatch(/data-more aria-haspopup="menu"[^>]*>[\s\S]*?Claude connected/);
     expect(top).toContain("Change AI");
     expect(top).toContain("Disconnect");
     expect(blue(page)).toBe(1);
@@ -816,7 +819,7 @@ describe("the start screen: one blue button, everything else quiet", () => {
   });
 
   test("keyboard: the menu opens on the arrow, moves with the arrow keys, closes on Escape or a click outside", () => {
-    const page = launcherHtml([reel], { asked: true, assistant: "claude", tools, label: "Claude Code connected" });
+    const page = launcherHtml([reel], { asked: true, assistant: "claude", tools });
     for (const key of ['"Escape"', '"ArrowDown"', '"ArrowUp"']) expect(page).toContain(key);
     expect(page).toContain("aria-expanded");
   });
@@ -848,11 +851,11 @@ describe("the AI on the start screen", () => {
   test("Disconnect forgets the choice at once, and never signs anyone out", async () => {
     let signedOut = false;
     const app = start({ claudeAccount: () => ({ status: async () => ({ signedIn: true }), login: () => {}, logout: () => void (signedOut = true) }) as never });
-    expect(await (await call(app, "/")).text()).toContain("Ask Claude");
+    expect(await (await call(app, "/")).text()).toContain("Claude connected");
     expect((await call(app, "/api/assistant", { choice: "disconnect" })).status).toBe(200);
     const page = await (await call(app, "/")).text();
     expect(page).toContain("Connect AI");
-    expect(page).not.toContain("Ask Claude");
+    expect(page).not.toContain("Claude connected");
     expect(signedOut).toBe(false);
     app.close();
   });
@@ -864,15 +867,15 @@ describe("the AI on the start screen", () => {
     expect(await (await call(app, "/api/ai/reconnect", {})).json()).toEqual({ ok: false });
     signedIn = true;
     expect(await (await call(app, "/api/ai/reconnect", {})).json()).toEqual({ ok: true });
-    expect(await (await call(app, "/")).text()).toContain("Ask Claude");
+    expect(await (await call(app, "/")).text()).toContain("Claude connected");
     app.close();
   });
 
-  test("with the Claude app the status says Claude connected and can't break; Codex breaks only when it's gone", async () => {
+  test("with the Claude app it can't be seen to break; Codex breaks only when it's gone", async () => {
     const withApp = start({ findClaudeApp: () => "/Applications/Claude.app", claudeAccount: () => ({ status: async () => ({ signedIn: false }), login: () => {} }) });
     const page = await (await call(withApp, "/")).text();
     expect(page).toContain("Claude connected");
-    expect(page).toContain("Ask Claude");
+    expect(page).not.toContain("Reconnect");
     withApp.close();
     writeFileSync(join(root, ".reelseasy.json"), JSON.stringify({ welcomed: true, asked: true, assistant: "codex" }));
     const gone = start({ findTool: () => undefined });
