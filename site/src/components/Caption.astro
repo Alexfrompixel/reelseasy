@@ -1,0 +1,11 @@
+---
+// A reel caption: heavy white capitals with the last word in yellow and a black outline behind the letters.
+interface Props {
+  text: string;
+  accent: string;
+  class?: string;
+}
+const { text, accent, class: className } = Astro.props;
+---
+
+<span class:list={["cap", className]}><span>{text}</span><span class="y">{accent}</span><slot /></span>

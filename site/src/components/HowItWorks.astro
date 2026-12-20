@@ -1,29 +1,110 @@
 ---
 import { Image } from "astro:assets";
-import frame2 from "../assets/frame-2.jpg";
-import frame3 from "../assets/frame-3.jpg";
-import frame5 from "../assets/frame-5.jpg";
-import frame6 from "../assets/frame-6.jpg";
-import raw from "../assets/raw.jpg";
+import clipWide from "../assets/how-clip-wide.webp";
+import reel from "../assets/how-reel.webp";
+import Caption from "./Caption.astro";
+
+// Four steps; the panel shows the same clip getting better with each one. Scrolling (or a click) moves through them,
+// see "How it works" in motion.js. Without script all four descriptions show and the panel shows step 1.
+const steps = [
+  ["Record yourself talking", "Phone, camera or Mac, it doesn't matter. Stumble, start again, then drop the clip into ReelsEasy."],
+  ["Let it cut and caption", "Pauses and false starts come out. Every word gets a caption, timed to your voice."],
+  ["Fix what it got wrong", "Wrong word? Retype it. Bad cut? Drag it. The captions move along."],
+  ["Export and post", "You get a 1080x1920 file for Reels, TikTok or Shorts. Your video stays on your Mac until you post it."],
+];
+
+// The three kept pieces of the clip on the timeline: relative length and a drawn waveform.
+const pieces = [
+  { flex: 17, w: 71, d: "M2.1 14.0v16.0M6.3 11.7v20.7M10.5 15.4v13.3M14.7 19.7v4.6M18.9 19.4v5.2M23.1 14.0v16.0M27.3 8.4v27.3M31.5 8.6v26.8M35.7 16.9v10.2M39.9 10.8v22.3M44.1 2.2v39.6M48.3 2.6v38.7M52.5 11.5v21.0M56.7 17.5v9.1M60.9 11.3v21.5M65.1 12.4v19.2M69.3 17.4v9.3" },
+  { flex: 12, w: 50, d: "M2.1 2.1v39.8M6.3 10.7v22.6M10.5 17.4v9.1M14.7 9.8v24.5M18.9 9.9v24.3M23.1 15.2v13.6M27.3 19.6v4.7M31.5 18.8v6.4M35.7 13.8v16.5M39.9 10.1v23.8M44.1 13.1v17.9M48.3 17.1v9.7" },
+  { flex: 14, w: 59, d: "M2.1 19.6v4.8M6.3 11.8v20.5M10.5 4.2v35.6M14.7 4.1v35.8M18.9 12.9v18.1M23.1 14.1v15.7M27.3 4.9v34.2M31.5 4.5v35.1M35.7 11.5v21.1M39.9 19.8v4.5M44.1 16.7v10.7M48.3 19.0v6.0M52.5 17.1v9.8M56.7 17.3v9.4" },
+];
+const chips = [["HERE'S MY", "SETUP"], ["GOOD", "MIKE"], ["SOFT", "LIGHT"]];
+const clock = Array.from({ length: 12 }, (_, i) => `0:${String(i + 4).padStart(2, "0")}`).join("\n");
+const clipSizes = "(max-width: 900px) 92vw, 680px";
 ---
 
 <section id="how">
-  <div class="wrap center">
-    <h2 class="rise">Drop a clip in. Get a reel out.</h2>
-    <p class="lead rise">You do the talking. The app does the part nobody enjoys.</p>
-    <div class="steps">
-      <div class="step rise"><b>Drop your clip on the app</b><p>Straight off your phone. It gets turned upright and cropped to vertical, and the sound is levelled so you're not too quiet.</p></div>
-      <div class="step rise"><b>It cuts and captions</b><p>The pauses come out. Every word gets a caption, timed to your voice. Give it a minute.</p></div>
-      <div class="step rise"><b>Fix what you don't like</b><p>Drag things around on the timeline if you want to. Then export the file and upload it yourself.</p></div>
+  <div class="wrap">
+    <div class="center">
+      <h2 class="rise">How a raw clip becomes a reel</h2>
+      <p class="lead rise">You record it and check the result, and ReelsEasy does the cutting and captions in between.</p>
     </div>
+    <div class="how-track">
+      <div class="how">
+        <ol class="steps">
+          {steps.map(([title, text], i) => (
+            <li class:list={{ on: i === 0 }}>
+              <span class="edge" aria-hidden="true"><b class="lit"></b></span>
+              <h3><button class="pick" type="button" aria-expanded="true" aria-controls={`step-${i + 1}`}><span class="num">{i + 1}<span class="of">/4</span></span>{title}</button></h3>
+              <div class="more" id={`step-${i + 1}`}><p>{text}</p></div>
+            </li>
+          ))}
+        </ol>
 
-    <div class="strip">
-      <figure class="raw rise"><div class="phone"><Image src={raw} alt="A frame of a raw phone clip: the maker of ReelsEasy talking to the camera" loading="lazy" widths={[240, 360, 540, 720]} sizes="(max-width: 560px) 46vw, (max-width: 900px) 30vw, 230px" /></div><figcaption>Your clip<span>straight off the phone</span></figcaption></figure>
-      <figure class="rise"><div class="phone"><video src="/assets/reel.mp4" poster="/assets/frame-1.jpg" autoplay muted loop playsinline preload="metadata" width="540" height="960" aria-label="The finished reel playing without sound: captions follow the words, emojis pop in, a second clip appears in a corner"></video></div><figcaption>Your reel<span>cut and captioned, playing here</span></figcaption></figure>
-      <figure class="rise"><div class="phone"><Image src={frame3} alt="The clip with the caption SO I BUILT and a second video of a laptop shown in the top corner" loading="lazy" widths={[240, 360, 540, 720]} sizes="(max-width: 560px) 46vw, (max-width: 900px) 30vw, 230px" /></div><figcaption>A second clip<span>in a corner or full screen</span></figcaption></figure>
-      <figure class="rise"><div class="phone"><Image src={frame2} alt="The clip with the caption CLIPS and a scissors emoji beside it" loading="lazy" widths={[240, 360, 540, 720]} sizes="(max-width: 560px) 46vw, (max-width: 900px) 30vw, 230px" /></div><figcaption>Emojis<span>pop in on the right word</span></figcaption></figure>
-      <figure class="rise"><div class="phone"><Image src={frame5} alt="The clip with a colour-split effect and the caption SOUND EFFECTS" loading="lazy" widths={[240, 360, 540, 720]} sizes="(max-width: 560px) 46vw, (max-width: 900px) 30vw, 230px" /></div><figcaption>Effects<span>glitch, colour split, VHS</span></figcaption></figure>
-      <figure class="rise"><div class="phone"><Image src={frame6} alt="The clip zoomed in, with the caption IT IS FREE and a party emoji" loading="lazy" widths={[240, 360, 540, 720]} sizes="(max-width: 560px) 46vw, (max-width: 900px) 30vw, 230px" /></div><figcaption>Zooms<span>punch in on the line that matters</span></figcaption></figure>
+        <div class="screen">
+          <Image class="clip handheld" src={clipWide} alt="A raw phone clip: a man in glasses and headphones talking into a desk microphone, with a bookshelf behind him, filmed wide, no captions" loading="lazy" widths={[480, 720, 960, 1331]} sizes={clipSizes} />
+
+          <div class="pane on">
+            <div class="player" aria-hidden="true">
+              <span class="pause"><i></i><i></i></span>
+              <span class="clock"><span class="tick">{clock}</span></span>
+              <span class="seekbar"><b class="seek"></b></span>
+              <span>0:21</span>
+            </div>
+          </div>
+
+          <div class="pane" role="img" aria-label="The same clip with captions on it. On the timeline, two pauses are marked to be cut">
+            <div class="shade" aria-hidden="true"></div>
+            <div class="big" aria-hidden="true"><Caption text="GOOD" accent="MIKE" /></div>
+            <div class="tray" aria-hidden="true">
+              <div class="clips">
+                <b class="head" style="left: 50%"></b>
+                {pieces.flatMap((p, i) => [
+                  <div class="piece" style={`flex: ${p.flex} 1 0`}><svg viewBox={`0 0 ${p.w} 52`} preserveAspectRatio="none"><path transform="translate(0 4)" d={p.d} /></svg></div>,
+                  i < 2 && <div class="cutgap" style="flex: 5 1 0"></div>,
+                ])}
+              </div>
+              <div class="chips">
+                {chips.flatMap(([a, b], i) => [
+                  <div class="chip" style={`flex: ${pieces[i].flex} 1 0`}>{a} <span class="y">{b}</span></div>,
+                  i < 2 && <div style="flex: 5 1 0"></div>,
+                ])}
+              </div>
+            </div>
+          </div>
+
+          <div class="pane" role="img" aria-label="The pauses are gone, and the misheard word MIKE is being corrected to MIC">
+            <div class="shade" aria-hidden="true"></div>
+            <div class="big" aria-hidden="true"><Caption class="editing" text="GOOD" accent="MIC"><b class="caret"></b></Caption></div>
+            <div class="tray" aria-hidden="true">
+              <div class="clips">
+                <b class="head" style="left: 52%"></b>
+                {pieces.map((p, i) => (
+                  <div class:list={["piece", { picked: i === 1 }]} style={`flex: ${p.flex} 1 0`}><svg viewBox={`0 0 ${p.w} 52`} preserveAspectRatio="none"><path transform="translate(0 4)" d={p.d} /></svg></div>
+                ))}
+              </div>
+              <div class="chips">
+                <div class="chip" style="flex: 17 1 0">HERE'S MY <span class="y">SETUP</span></div>
+                <div class="chip picked" style="flex: 12 1 0">GOOD <s>MIKE</s> <span class="y">MIC</span></div>
+                <div class="chip" style="flex: 14 1 0">SOFT <span class="y">LIGHT</span></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="pane done">
+            <Image class="blur" src={clipWide} alt="" loading="lazy" widths={[480, 720, 960, 1331]} sizes={clipSizes} />
+            <div class="reelbox">
+              <div class="phone">
+                <Image class="punch" src={reel} alt="The finished reel: the same man in a tighter, vertical shot, with captions changing word by word" loading="lazy" widths={[320, 480, 720]} sizes="(max-width: 900px) 58vw, 276px" />
+                <div class="line k1" aria-hidden="true"><Caption text="HERE'S MY" accent="SETUP" /></div>
+                <div class="line k2" aria-hidden="true"><Caption text="GOOD" accent="MIC" /></div>
+                <div class="line k3" aria-hidden="true"><Caption text="SOFT" accent="LIGHT" /></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
   </div>
 </section>

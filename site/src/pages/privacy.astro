@@ -1,0 +1,49 @@
+---
+import Base from "../layouts/Base.astro";
+import Nav from "../components/Nav.astro";
+import Footer from "../components/Footer.astro";
+
+// DRAFT. Alex has to check this, and fill in every marked gap, before the waiting list goes live.
+// Do not invent legal details: leave a gap marked like the others where a fact is missing.
+---
+
+<Base title="Privacy policy | ReelsEasy" description="What reelseasy.com stores when you join the waiting list, why, and how to be removed." social="What reelseasy.com stores when you join the waiting list, why, and how to be removed.">
+  <Nav home="/" />
+  <main id="top">
+    <section class="plain-page">
+      <div class="wrap prose">
+        <h1>Privacy policy</h1>
+        <p>This page explains what happens to your email address when you join the ReelsEasy waiting list. Last changed: <mark>[DATE]</mark>.</p>
+
+        <h2>Who is responsible</h2>
+        <p><mark>[FULL NAME AND ADDRESS]</mark></p>
+        <p>Email: <mark>[EMAIL ADDRESS FOR PRIVACY REQUESTS]</mark></p>
+
+        <h2>What is stored</h2>
+        <p>When you sign up, these are stored:</p>
+        <ul>
+          <li>your email address,</li>
+          <li>the time you signed up and confirmed,</li>
+          <li>the IP address you signed up from, which is used only to check for spam sign-ups.</li>
+        </ul>
+        <p>Nothing else. The site has no analytics, no tracking and no cookies for advertising. The address is not kept on our own server or in its logs.</p>
+
+        <h2>Why</h2>
+        <p>To send you two emails: one to confirm your address, and one when ReelsEasy can be downloaded. Nothing else is sent, and the address is not shared or sold.</p>
+        <p>Legal basis: <mark>[TO CHECK: for example your consent, which you give by confirming your address]</mark></p>
+
+        <h2>Who processes it</h2>
+        <p>The list is kept by the email service Buttondown, which sends the emails. <mark>[TO CHECK: company name, address, where the data is stored, and the data processing agreement]</mark></p>
+        <p>The website is hosted by Vercel. <mark>[TO CHECK: what Vercel records when a page is visited or the form is sent]</mark></p>
+
+        <h2>How long it is kept</h2>
+        <p><mark>[TO CHECK: for example until the launch email has been sent, or until you unsubscribe]</mark></p>
+
+        <h2>How to be removed</h2>
+        <p>Every email has an unsubscribe link. You can also write to <mark>[EMAIL ADDRESS FOR PRIVACY REQUESTS]</mark> and your address will be deleted.</p>
+        <p><mark>[TO CHECK: your other rights, such as access, correction and complaint to a supervisory authority]</mark></p>
+      </div>
+    </section>
+  </main>
+  <Footer />
+</Base>

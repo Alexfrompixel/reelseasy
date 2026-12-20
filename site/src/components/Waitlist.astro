@@ -1,0 +1,48 @@
+---
+import { getImage } from "astro:assets";
+import iconFile from "../assets/icon.png";
+import form from "../scripts/waitlist.js?raw";
+
+// Shown at up to 112 px: 224 px keeps it sharp on a Retina screen.
+const icon = await getImage({ src: iconFile, width: 224, height: 224, format: "webp" });
+---
+
+<section id="waitlist">
+  <div class="wrap join-card">
+    <div class="halo">
+      <img class="mark rise" src={icon.src} alt="" width="96" height="96" loading="lazy">
+      <span class="aura" aria-hidden="true"><b></b><i></i><i></i><i></i></span>
+    </div>
+    <h2 id="waitlist-title">Get ReelsEasy when it's ready</h2>
+    <p class="lead">I'll email you when you can download it.</p>
+
+    <!-- The form shows once the script below runs; without script the noscript line stands in for it.
+         It posts to /api/waitlist (site/api/waitlist.ts), which hands the address to the email service. -->
+    <form class="join" id="join" novalidate hidden>
+      <label class="sr-only" for="email">Your email</label>
+      <div class="field">
+        <input id="email" type="email" name="email" autocomplete="email" placeholder="Your email" aria-describedby="email-note">
+        <button class="btn" type="submit">Notify me</button>
+      </div>
+      <div class="trap" aria-hidden="true">
+        <label for="website">Leave this empty</label>
+        <input id="website" type="text" name="website" tabindex="-1" autocomplete="off">
+      </div>
+      <p id="email-note" class="join-note" aria-live="polite">
+        <span class="plain">One email to confirm, one when it's ready. <a href="/privacy">Privacy policy</a></span>
+        <span class="error" hidden></span>
+      </p>
+    </form>
+
+    <div class="joined" id="joined" tabindex="-1" hidden>
+      <p class="joined-title">Check your inbox</p>
+      <p>Click the link I sent to <b id="joined-email"></b> and you're on the list.</p>
+      <button type="button" id="join-again">Use a different email</button>
+    </div>
+
+    <noscript>
+      <p class="join-note">The sign-up form needs JavaScript. You can follow the project on <a href="https://github.com/Alexfrompixel/reelseasy">GitHub</a> instead.</p>
+    </noscript>
+  </div>
+  <script is:inline set:html={form} />
+</section>
