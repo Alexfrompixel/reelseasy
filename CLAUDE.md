@@ -74,7 +74,7 @@ Every reel is saved as one `<name>.reelseasy` file, by default in `~/Movies/Reel
 - A working copy left over after a crash is kept, with its unsaved work, and is used the next time that file is opened.
 - Which file belongs to which working copy, and the recent files on the start screen, are kept in `.reelseasy/projects.json`. A reel with no file yet (made from chat, or before project files existed) gets one in the default folder the next time the start screen loads.
 - Copies are clones on the Mac's disk (APFS), so a project file costs almost no extra space until something in it changes.
-- Exports are still named after the slug (`exports/<slug>.mp4`), not after a name given with Save As.
+- **Exports from the app go to Downloads**, as "<reel name>.mp4" (`copyToDownloads` in `server.ts`). A file already there is never written over: the next free name is taken ("talk 2.mp4"), as Finder does. Exporting the same reel again replaces its own last export, which `.reelseasy/exported.json` remembers, as does Show file. The render itself still lands in `exports/<slug>.mp4` first (and `bun scripts/reel.ts render` stops there); the start screen's picture and "Not exported yet" go by that file.
 
 ## Sound pack
 

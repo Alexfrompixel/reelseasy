@@ -4,7 +4,8 @@
  * export it. It listens on 127.0.0.1 only. There are no accounts and nothing
  * is sent anywhere.
  */
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { createServer } from "node:net";
 import { basename, dirname, extname, isAbsolute, join } from "node:path";
 import { slugify, type ProbeStream } from "./media";
@@ -294,7 +295,7 @@ export function launcherHtml(reels: ProjectCard[], ai?: AssistantView, downloads
     if (b.dataset.render) act(b, "Exporting. A 30 second reel takes about half a minute…", async () => {
       const r = await post("/api/render", { slug: b.dataset.render });
       const closed = (r.notes || []).filter((note) => note.startsWith("closed a hole"));
-      say("Exported " + r.file + " (" + r.duration.toFixed(1) + " s, " + r.megabytes.toFixed(1) + " MB)" +
+      say("Saved " + r.file + " to Downloads (" + r.duration.toFixed(1) + " s, " + r.megabytes.toFixed(1) + " MB)" +
         (closed.length ? ". Pulled the pieces together first: " + closed.join("; ") : ""));
       await post("/api/reveal", { slug: b.dataset.render });
     });
@@ -434,6 +435,8 @@ export type AppOptions = {
   cloud?: ReturnType<typeof cloudWatch>;
   /** Makes a reel's first cut. Replaced in tests and by --pretend-clip. */
   ingest?: (clip: string, opts?: IngestOptions) => Promise<{ slug: string; words: number }>;
+  /** Where finished exports are copied for the user: their Downloads folder. Replaced in tests. */
+  saveTo?: string;
   /** Builds a reel's timeline after it was made. Tests leave it out of a pretend reel. */
   apply?: (slug: string) => Promise<unknown>;
 };
@@ -459,6 +462,20 @@ type Job = { view: MakeJob; stop: AbortController; name: string; doneAt?: number
  */
 export function allowedOrigin(origin: string | null, origins: string[]): string | undefined {
   return origin && origins.includes(origin) ? origin : undefined;
+}
+
+/**
+ * Copies a finished export into Downloads as "<reel name>.mp4". A file of the user's is never written
+ * over: the next free name is taken ("talk 2.mp4"), as Finder does. `previous` is this reel's last
+ * export there, which a new export of the same reel replaces.
+ */
+export function copyToDownloads(file: string, name: string, dir: string, previous?: string): string {
+  mkdirSync(dir, { recursive: true });
+  const base = name.replace(/[/:]/g, "-").trim() || "reel";
+  let target = join(dir, `${base}.mp4`);
+  for (let n = 2; existsSync(target) && target !== previous; n++) target = join(dir, `${base} ${n}.mp4`);
+  copyFileSync(file, target);
+  return target;
 }
 
 /** The editor's address for a reel, with its name for the cover while it loads ("Opening <name>"). */
@@ -656,6 +673,17 @@ export function createApp(opts: AppOptions = {}) {
     log(`${slug}: editor open at ${url}`);
     return editorUrl(base, slug, name);
   }
+
+  const saveTo = opts.saveTo ?? join(homedir(), "Downloads");
+  /** Each reel's last export in Downloads, so Show file finds it and a new export replaces it. */
+  const savedFile = join(root, ".reelseasy", "exported.json");
+  const saved = (): Record<string, string> => {
+    try {
+      return JSON.parse(readFileSync(savedFile, "utf8"));
+    } catch {
+      return {};
+    }
+  };
 
   const editorOrigins = () => [...editors.values()].filter((e) => e.proc.exitCode === null).map((e) => new URL(e.url).origin);
   const reelName = (slug: string) => {
@@ -987,8 +1015,12 @@ export function createApp(opts: AppOptions = {}) {
       if (pathname === "/api/render") {
         const r = await renderReel(slug, { root });
         if (!r.ok) return fail("The export finished but is not a 1080x1920 H.264 file with sound", 500);
+        const all = saved();
+        const file = copyToDownloads(r.output, reelName(slug), saveTo, all[slug]);
+        mkdirSync(dirname(savedFile), { recursive: true });
+        writeFileSync(savedFile, JSON.stringify({ ...all, [slug]: file }, null, 2));
         return json({
-          file: `exports/${slug}.mp4`,
+          file: basename(file),
           duration: r.duration,
           megabytes: r.megabytes,
           seconds: r.seconds,
@@ -996,7 +1028,8 @@ export function createApp(opts: AppOptions = {}) {
         });
       }
       if (pathname === "/api/reveal") {
-        const file = join(root, "exports", `${slug}.mp4`);
+        const inDownloads = saved()[slug];
+        const file = inDownloads && existsSync(inDownloads) ? inDownloads : join(root, "exports", `${slug}.mp4`);
         if (!existsSync(file)) return fail("This reel has not been exported yet");
         Bun.spawn(["open", "-R", file]);
         return json({ ok: true });

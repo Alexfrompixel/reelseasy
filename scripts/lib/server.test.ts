@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pretendAccount } from "./assistant";
@@ -7,7 +7,7 @@ import { pretendClip } from "./clip";
 import { pretendDownloads } from "./downloads";
 import { NoSpeechError } from "./pipeline";
 import { listProjects, projectOf } from "./document";
-import { allowedOrigin, createApp, editorUrl, firstCutNote, isSlug, launcherHtml } from "./server";
+import { allowedOrigin, copyToDownloads, createApp, editorUrl, firstCutNote, isSlug, launcherHtml } from "./server";
 
 describe("isSlug", () => {
   test("accepts reel folder names and nothing that could leave the reels folder", () => {
@@ -968,5 +968,46 @@ describe("the AI from the editor", () => {
     const page = await (await call(app, "/?welcome&connect&reel=demo")).text();
     expect(page).toContain('const back = "/"');
     app.close();
+  });
+});
+
+describe("an export goes to Downloads", () => {
+  let dir: string;
+  let source: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "reelseasy-downloads-"));
+    source = join(dir, "render.mp4");
+    writeFileSync(source, "the reel");
+    mkdirSync(join(dir, "Downloads"));
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  test("named after the reel, as the user sees it", () => {
+    const saved = copyToDownloads(source, "Anna's talk 🎬", join(dir, "Downloads"));
+    expect(saved).toBe(join(dir, "Downloads", "Anna's talk 🎬.mp4"));
+    expect(readFileSync(saved, "utf8")).toBe("the reel");
+  });
+
+  test("never writes over a file of the user's: it takes the next free name, as Finder does", () => {
+    writeFileSync(join(dir, "Downloads", "talk.mp4"), "someone else's");
+    const saved = copyToDownloads(source, "talk", join(dir, "Downloads"));
+    expect(saved).toBe(join(dir, "Downloads", "talk 2.mp4"));
+    expect(readFileSync(join(dir, "Downloads", "talk.mp4"), "utf8")).toBe("someone else's");
+  });
+
+  test("exporting the same reel again replaces its own last export", () => {
+    const first = copyToDownloads(source, "talk", join(dir, "Downloads"));
+    writeFileSync(source, "the reel, changed");
+    expect(copyToDownloads(source, "talk", join(dir, "Downloads"), first)).toBe(first);
+    expect(readFileSync(first, "utf8")).toBe("the reel, changed");
+  });
+
+  test("a slash or a colon in the name cannot reach another folder", () => {
+    expect(copyToDownloads(source, "a/b:c", join(dir, "Downloads"))).toBe(join(dir, "Downloads", "a-b-c.mp4"));
+  });
+
+  test("makes Downloads when it is missing", () => {
+    rmSync(join(dir, "Downloads"), { recursive: true });
+    expect(existsSync(copyToDownloads(source, "talk", join(dir, "Downloads")))).toBe(true);
   });
 });
